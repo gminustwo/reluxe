@@ -14,6 +14,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "osk.h"
+#include "lang.h"
 
 static struct {
     int open;                        // a field's keyboard is up
@@ -55,7 +56,7 @@ bool ui_input_text(const char *label, char *buf, size_t size, ImGuiInputTextFlag
     ImGuiContext &g = *GImGui;
     int test = test_focus(label);
     if (test == 2) ImGui::SetKeyboardFocusHere();
-    bool r = hint ? ImGui::InputTextWithHint(label, hint, buf, size, flags) : ImGui::InputText(label, buf, size, flags);
+    bool r = hint ? ImGui::InputTextWithHint(label, tr(hint), buf, size, flags) : ImGui::InputText(label, buf, size, flags);
     ImGuiID id = ImGui::GetItemID();
     if (test == 1) { ImGui::FocusItem(); ImGui::SetNavCursorVisible(true); }
     // (and in view for the screenshots for a few frames: the focus' own scroll misses on a NavFlattened page)
@@ -126,19 +127,19 @@ int osk_keys(char *text, size_t cap, int max_chars, bool appearing, float scale,
                 ImGui::SetKeyboardFocusHere();
                 ImGui::SetNavCursorVisible(true);
             }
-            if (ImGui::Button(lbl, ImVec2(k, k))) add(rows[row][i]);
+            if (tx::Button(lbl, ImVec2(k, k))) add(rows[row][i]);
         }
     }
-    if (ImGui::Button(upper ? "abc" : "ABC", ImVec2(k * 2, k))) upper = !upper;
+    if (tx::Button(upper ? "abc" : "ABC", ImVec2(k * 2, k))) upper = !upper;
     ImGui::SameLine();
-    if (ImGui::Button("Space", ImVec2(k * 3, k)) && len > 0) add(' ');
+    if (tx::Button("Space", ImVec2(k * 3, k)) && len > 0) add(' ');
     ImGui::SameLine();
-    if (ImGui::Button("Delete", ImVec2(k * 2, k))) del();
+    if (tx::Button("Delete", ImVec2(k * 2, k))) del();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(k * 2, k))) r = -1;
+    if (tx::Button("Cancel", ImVec2(k * 2, k))) r = -1;
     ImGui::SameLine();
-    if (ImGui::Button("OK", ImVec2(k * 2, k))) r = 1;
-    ImGui::TextDisabled("A  type      B  delete      Start / +  OK      (%d / %d)", len, max_chars);
+    if (tx::Button("OK", ImVec2(k * 2, k))) r = 1;
+    tx::TextDisabled("A  type      B  delete      Start / +  OK      (%d / %d)", len, max_chars);
     return r;
 }
 
@@ -176,7 +177,7 @@ void osk_draw(ImFont *big, float scale) {
         return;
     }
     ImGui::PushFont(big);
-    ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", s.title);
+    tx::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", s.title);
     ImGui::PopFont();
     int max = (int)(s.size < sizeof s.text ? s.size : sizeof s.text) - 1;
     int r = cancel ? -1 : osk_keys(s.text, sizeof s.text, max, s.appearing, scale, big);

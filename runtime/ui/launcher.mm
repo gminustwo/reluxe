@@ -47,6 +47,7 @@ extern "C" {
 #include "settings.h"
 #include "update.h"
 #include "input_bind.h"
+#include "lang.h"
 void controls_bindings_draw(float scale);  // ui/controls_ui.mm
 void ui_window_init(void);
 SDL_Window *ui_window(void);
@@ -835,7 +836,7 @@ static bool popup_button(const char *id, const char *label, ImVec2 size, clean::
     bool hot = kind == clean::PRIMARY || kind == clean::DANGER_SOLID;
     if (hot) ImGui::PushStyleColor(ImGuiCol_Button, look::green), ImGui::PushStyleColor(ImGuiCol_ButtonHovered, look::green_dot);
     ImGui::PushID(id);
-    bool r = ImGui::Button(label, size);
+    bool r = tx::Button(label, size);
     ImGui::PopID();
     if (hot) ImGui::PopStyleColor(2);
     return r;
@@ -860,11 +861,11 @@ static bool menu_tip(float) {
         popup_heading("Reluxe has its own menu", 21 * s);
         ImGui::PushTextWrapPos(0);
         ImGui::PushStyleColor(ImGuiCol_Text, clean::text_dim);
-        ImGui::TextUnformatted("Picture, sound, controls, mods and more.");
+        tx::TextUnformatted("Picture, sound, controls, mods and more.");
         ImGui::PopStyleColor();
         ImGui::Spacing();
         int fam = bind_label_family() % 3;
-        ImGui::Text("Open it in game with F1, or on a controller with %s (or the %s).", sticks[fam], home[fam]);
+        tx::Text("Open it in game with F1, or on a controller with %s (or the %s).", sticks[fam], home[fam]);
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 12 * s));
         float bw = 150 * s;
@@ -896,20 +897,20 @@ static void update_popup(float) {
     ImGui::PushTextWrapPos(0);
     if (u.name[0]) {
         ImGui::PushStyleColor(ImGuiCol_Text, clean::text_dim);
-        ImGui::TextUnformatted(u.name);
+        tx::TextUnformatted(u.name);
         ImGui::PopStyleColor();
     }
     ImGui::Spacing();
     if (st == UPD_FAILED) {
-        ImGui::TextColored(clean::warn, "%s", msg);
-        ImGui::TextDisabled("Reluxe is as it was. The release page has the download.");
+        tx::TextColored(clean::warn, "%s", msg);
+        tx::TextDisabled("Reluxe is as it was. The release page has the download.");
     } else {
         for (int i = 0; i < u.nnews; i++) {
             ImGui::Bullet();
-            ImGui::TextWrapped("%s", u.news[i]);
+            tx::TextWrapped("%s", u.news[i]);
         }
         ImGui::Spacing();
-        ImGui::TextDisabled(u.installs ? "Your game files, saves and settings stay. Reluxe restarts by itself."
+        tx::TextDisabled(u.installs ? "Your game files, saves and settings stay. Reluxe restarts by itself."
                                        : "Download it from the release page (this copy can't update itself).");
     }
     ImGui::PopTextWrapPos();
@@ -1134,7 +1135,7 @@ static void saves_section(float sc) {
     }
     if (!result.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(result_failed ? theme::warn : theme::accent, "%s", result.c_str());
+        tx::TextColored(result_failed ? theme::warn : theme::accent, "%s", result.c_str());
         ImGui::PopTextWrapPos();
     }
     ImVec2 vs = ImGui::GetMainViewport()->Size;
@@ -1143,31 +1144,31 @@ static void saves_section(float sc) {
         popup_heading("Import a save", 20 * layout_scale(ImGui::GetIO().DisplaySize));
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + fminf(760 * sc, vs.x * 0.85f));
         if (!nfound)
-            ImGui::TextDisabled("No %s saves found in Ryujinx, yuzu, suyu, Sudachi, Citron, Eden or torzu.", title_now()->name);
+            tx::TextDisabled("No %s saves found in Ryujinx, yuzu, suyu, Sudachi, Citron, Eden or torzu.", title_now()->name);
         else
-            ImGui::TextDisabled("%s saves found on this computer, latest first:", title_now()->name);
+            tx::TextDisabled("%s saves found on this computer, latest first:", title_now()->name);
         ImGui::Spacing();
         for (int i = 0; i < nfound; i++) {
             ImGui::PushID(i);
-            if (ImGui::Selectable(save_label(found[i]).c_str())) {
+            if (tx::Selectable(save_label(found[i]).c_str())) {
                 chosen = found[i], ask = true, has_own = own_save();
                 ImGui::CloseCurrentPopup();
             }
             if (i == 0) ImGui::SetItemDefaultFocus();
-            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) ImGui::SetItemTooltip("%s", found[i].dir);
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) tx::SetItemTooltip("%s", found[i].dir);
             ImGui::PopID();
         }
         ImGui::Spacing();
-        ImGui::TextDisabled("From a Switch (a save backup, such as JKSV's) or a portable emulator: choose its folder.");
+        tx::TextDisabled("From a Switch (a save backup, such as JKSV's) or a portable emulator: choose its folder.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        if (ImGui::Button("Choose a folder...", ImVec2(260 * sc, 0))) {
+        if (tx::Button("Choose a folder...", ImVec2(260 * sc, 0))) {
             SDL_ShowOpenFolderDialog(picked_save_folder, NULL, g_launcher_win, NULL, false);
             ImGui::CloseCurrentPopup();
         }
         if (!nfound) ImGui::SetItemDefaultFocus();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(220 * sc, 0)) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        if (tx::Button("Cancel", ImVec2(220 * sc, 0)) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
             ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1175,25 +1176,25 @@ static void saves_section(float sc) {
     if (ask) ImGui::OpenPopup("##importask"), ask = false;
     if (ImGui::BeginPopupModal("##importask", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(g_font_menu);
-        ImGui::TextColored(theme::warn, "Import this save?");
+        tx::TextColored(theme::warn, "Import this save?");
         ImGui::PopFont();
-        ImGui::Text("%s", save_label(chosen).c_str());
-        ImGui::TextDisabled("%s", chosen.dir);
+        tx::Text("%s", save_label(chosen).c_str());
+        tx::TextDisabled("%s", chosen.dir);
         ImGui::Spacing();
         if (has_own) {
-            ImGui::Text("It replaces Reluxe's save - every slot in it.");
-            ImGui::TextDisabled("Yours is kept: moved aside, and listed under Import a save to go back to.");
+            tx::Text("It replaces Reluxe's save - every slot in it.");
+            tx::TextDisabled("Yours is kept: moved aside, and listed under Import a save to go back to.");
         } else {
-            ImGui::Text("Reluxe has no save yet: this becomes it.");
+            tx::Text("Reluxe has no save yet: this becomes it.");
         }
         ImGui::Spacing();
-        if (ImGui::Button("Import", ImVec2(220 * sc, 0))) {
+        if (tx::Button("Import", ImVec2(220 * sc, 0))) {
             do_import();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         ImGui::SetItemDefaultFocus();
-        if (ImGui::Button("Cancel", ImVec2(220 * sc, 0)) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        if (tx::Button("Cancel", ImVec2(220 * sc, 0)) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
             ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1217,9 +1218,9 @@ static const char *sync_word(const RecompSavesStatus &st) {  // (the main page's
 
 static void sync_sides(const RecompSavesStatus &st) {  // a conflict's two saves
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(theme::warn, "%s", st.text);
-    ImGui::Text("This device's save: last changed %s", st.local_when[0] ? st.local_when : "(unknown)");
-    ImGui::Text("The server's save: from %s at %s%s%s", st.server_device[0] ? st.server_device : "another device",
+    tx::TextColored(theme::warn, "%s", st.text);
+    tx::Text("This device's save: last changed %s", st.local_when[0] ? st.local_when : "(unknown)");
+    tx::Text("The server's save: from %s at %s%s%s", st.server_device[0] ? st.server_device : "another device",
                 st.server_when, st.server_note[0] ? ", in " : "", st.server_note);
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
@@ -1227,26 +1228,26 @@ static void sync_sides(const RecompSavesStatus &st) {  // a conflict's two saves
 
 static int g_sync_ask;  // the answer being asked about: 1 keep this device's save, 2 use the server's
 static void sync_answers(float sc) {
-    if (ImGui::Button("Keep this device's save")) g_sync_ask = 1, ImGui::OpenPopup("##syncask");
+    if (tx::Button("Keep this device's save")) g_sync_ask = 1, ImGui::OpenPopup("##syncask");
     ImGui::SameLine();
-    if (ImGui::Button("Use the server's save")) g_sync_ask = 2, ImGui::OpenPopup("##syncask");
+    if (tx::Button("Use the server's save")) g_sync_ask = 2, ImGui::OpenPopup("##syncask");
     if (ImGui::BeginPopupModal("##syncask", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         bool keep = g_sync_ask == 1;
         ImGui::PushFont(g_font_menu);
-        ImGui::TextColored(theme::warn, "%s", keep ? "Keep this device's save?" : "Use the server's save?");
+        tx::TextColored(theme::warn, "%s", keep ? "Keep this device's save?" : "Use the server's save?");
         ImGui::PopFont();
-        ImGui::TextUnformatted(keep ? "It goes up to the server, and your other devices get it at their next start."
+        tx::TextUnformatted(keep ? "It goes up to the server, and your other devices get it at their next start."
                                     : "It replaces this device's save before the game starts.");
-        ImGui::TextDisabled("%s", keep ? "The server keeps the other save in its history."
+        tx::TextDisabled("%s", keep ? "The server keeps the other save in its history."
                                        : "This device's save is kept as a copy in user/save-sync/backups.");
         ImGui::Spacing();
-        if (ImGui::Button(keep ? "Keep this device's" : "Use the server's", ImVec2(300 * sc, 0))) {
+        if (tx::Button(keep ? "Keep this device's" : "Use the server's", ImVec2(300 * sc, 0))) {
             if (keep) recomp_saves_keep_local();
             else recomp_saves_use_server();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        bool cancel = ImGui::Button("Cancel", ImVec2(220 * sc, 0));
+        bool cancel = tx::Button("Cancel", ImVec2(220 * sc, 0));
         ImGui::SetItemDefaultFocus();  // (Cancel: a second A press decides nothing)
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             ImGui::CloseCurrentPopup();
@@ -1264,9 +1265,9 @@ static void sync_section(float sc) {  // Settings > Prelaunch
     }
     bool down = st.phase == RECOMP_SAVES_OFFLINE || st.phase == RECOMP_SAVES_FAILED;
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(down ? theme::warn : theme::text_dim, "%s", st.text);
+    tx::TextColored(down ? theme::warn : theme::text_dim, "%s", st.text);
     ImGui::PopTextWrapPos();
-    if (down && recomp_saves_active() && ImGui::Button("Try again")) recomp_saves_retry();  // (not for an unreadable save_server.json)
+    if (down && recomp_saves_active() && tx::Button("Try again")) recomp_saves_retry();  // (not for an unreadable save_server.json)
 }
 
 // The main page: the server's answer is that both saves changed - which to keep, before PLAY (asked once for each
@@ -1295,18 +1296,18 @@ static void sync_popup(float s) {
     bool asking = ImGui::IsPopupOpen("##syncask");  // (B / Esc is that question's: Cancel)
     ImGui::SetWindowFontScale(1.15f);
     ImGui::PushFont(g_font_menu);
-    ImGui::TextColored(theme::heading, "Save sync: which save?");
+    tx::TextColored(theme::heading, "Save sync: which save?");
     ImGui::PopFont();
     sync_sides(st);
     sync_answers(s);
     ImGui::SameLine();
-    bool later = ImGui::Button("Decide later");
+    bool later = tx::Button("Decide later");
     ImGui::SetItemDefaultFocus();  // (a stray A press decides nothing)
     if (later || st.phase != RECOMP_SAVES_CONFLICT ||
         (!asking && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))))
         ImGui::CloseCurrentPopup(), g_sync_closed = true;  // (the controller's cursor back on PLAY)
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("Decide later: Play uses this device's save, and nothing goes up to the server until you choose "
+    tx::TextDisabled("Decide later: Play uses this device's save, and nothing goes up to the server until you choose "
                         "(Settings > Prelaunch > Save sync).");
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();
@@ -1316,6 +1317,14 @@ static void sync_popup(float s) {
 // rows as the other pages (option_rows.h)
 static void prelaunch_tab(float sc) {
     opt_begin("##prelaunch", sc);
+    {
+        static const char *const langs[N_MENU_LANG] = {"Auto", "English", "Portugu\xC3\xAAs (BR)"};
+        opt_section("Language");
+        if (opt_choice("Menu language", &g_settings.menu_language, langs, N_MENU_LANG, MENU_LANG_AUTO,
+                       "The language of Reluxe's own menus: this screen, Settings and the F1 menu. Auto: your system's, or "
+                       "Portuguese when the game's text is (Controls tab: Language), else English."))
+            settings_save();
+    }
     opt_section("Game files");  // (the game picked on the main page)
     static double gb = -1;
     static int gb_of = -1;
@@ -1339,12 +1348,12 @@ static void prelaunch_tab(float sc) {
         if (popup_begin("##delfiles", 520, s)) {
             popup_heading("Delete the game files?", 20 * s);
             ImGui::PushTextWrapPos(0);
-            ImGui::Text("This deletes Reluxe's copy of the game files (%.1f GB).", gb);
-            ImGui::TextDisabled("Saves and settings are kept. Your own game files aren't touched.");
+            tx::Text("This deletes Reluxe's copy of the game files (%.1f GB).", gb);
+            tx::TextDisabled("Saves and settings are kept. Your own game files aren't touched.");
             if (rt_dev_mode()) {  // (a source checkout: the files are the project's own extracted/)
                 bool abs = !g_root.empty() && (g_root[0] == '/' || (g_root.size() > 1 && g_root[1] == ':'));
                 std::string where = abs ? g_root : std::string(rt_data_root()) + "/" + g_root;
-                ImGui::TextColored(clean::warn, "Dev checkout: this is %s", where.c_str());
+                tx::TextColored(clean::warn, "Dev checkout: this is %s", where.c_str());
             }
             ImGui::PopTextWrapPos();
             ImGui::Dummy(ImVec2(0, 12 * s));

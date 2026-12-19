@@ -52,11 +52,14 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
   keyboard can be player 2 (Controls tab: Keyboard plays as). If a controller disconnects, the game waits for it
 - Online co-op for two to four players, each on their own computer, through a private relay: with friends and a room
   code, or in a public room with whoever is there. See [Online co-op](#online-co-op)
+- The game's motion controls: shake the controller for a spin jump (DualSense, DualShock 4, Switch Pro Controller,
+  Joy-Con, Steam Deck; Gameplay tab: Motion controls)
 - Button prompts that match your controller (Xbox, PlayStation, Nintendo or keyboard), drawn in the game's style, and
   every button rebindable from the Controls tab, each with the action it does in the game
 - Blue Toad and Yellow Toad on the character select: a button over one Toad's card picks the other (Y, Triangle or a
   click)
 - Every language the game has text for, Portuguese and Russian included (Controls tab: Language)
+- Reluxe's own menus in English or Brazilian Portuguese (Settings > Prelaunch: Menu language; Auto follows your system)
 - Cheats tab: infinite lives (99, kept) and a course timer that stands still; Atmosphere cheat files from mods
 - Emulator mods (F1 menu, Mods tab): game file (RomFS) mods made for Ryujinx / yuzu or a modded Switch, and
   texture mods (PNG or DDS) with a texture dump to make them from

@@ -11,6 +11,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "../paths.h"
+#include "lang.h"
 
 namespace clean {
 static const ImVec4 bg(0.063f, 0.071f, 0.086f, 1);            // the window
@@ -54,13 +55,14 @@ inline Fonts load_fonts(ImFontAtlas *atlas) {
     return Fonts{one("Inter-Regular.ttf", 48), one("Inter-SemiBold.ttf", 48), one("Inter-Bold.ttf", 96)};
 }
 inline ImFont *font(ImFont *f) { return f ? f : ImGui::GetFont(); }
-inline ImVec2 measure(ImFont *f, float size, const char *t, float wrap = 0) {
-    return font(f)->CalcTextSizeA(size, FLT_MAX, wrap, t);
+inline ImVec2 measure(ImFont *f, float size, const char *t, float wrap = 0) {  // (in the menus' language: lang.h)
+    return font(f)->CalcTextSizeA(size, FLT_MAX, wrap, tr(t));
 }
 inline void draw_text(ImDrawList *dl, ImFont *f, float size, ImVec2 p, ImU32 col, const char *t, float wrap = 0) {
-    dl->AddText(font(f), size, ImVec2(floorf(p.x), floorf(p.y)), col, t, NULL, wrap);
+    dl->AddText(font(f), size, ImVec2(floorf(p.x), floorf(p.y)), col, tr(t), NULL, wrap);
 }
 inline void text_centered(ImDrawList *dl, ImFont *f, float size, float cx, float y, ImU32 col, const char *t, float wrap = 0) {
+    t = tr(t);
     ImVec2 z = measure(f, size, t, wrap);
     if (wrap <= 0) { draw_text(dl, f, size, ImVec2(cx - z.x * 0.5f, y), col, t); return; }
     // (each wrapped line centered on its own)
@@ -79,7 +81,8 @@ inline void text_centered(ImDrawList *dl, ImFont *f, float size, float cx, float
     }
 }
 // A path too long for w: its start and end, "..." between
-inline std::string fit(ImFont *f, float size, const std::string &t, float w) {
+inline std::string fit(ImFont *f, float size, const std::string &in, float w) {
+    std::string t = tr(in.c_str());
     if (measure(f, size, t.c_str()).x <= w) return t;
     size_t keep = t.size();
     while (keep > 8) {
