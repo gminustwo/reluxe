@@ -267,7 +267,7 @@ static void set_failure(int k, const std::string &detail = "") {
         "Game packages (NSP, XCI) can't be used: choose the folder that holds the game's extracted exefs and romfs "
         "folders, or a .nup package of the game.",
         "Make sure there's about 16 GB free and try again.",
-        "Reluxe needs New Super Mario Bros. U Deluxe version 1.0.0 (the game as it came out; it never had an update): "
+        "Reluxe needs New Super Mario Bros. U Deluxe version 1.0.0 or 1.0.2 (the same game in both): "
         "extract the game's data again from your copy of it (in Ryujinx: right-click the game, Extract Data).",
         "Some of the game's files are missing. Extract the game's romfs again (in Ryujinx: right-click the game, "
         "Extract Data -> RomFS) and choose that folder.",
@@ -1410,7 +1410,7 @@ static void prelaunch_tab(float sc) {
     char about[200];
     snprintf(about, sizeof about, "Reluxe %s", &LARECOMP_VERSION[1]);
     opt_action(about, "", "New Super Mario Bros. U Deluxe, recompiled to run natively on this computer - built from your own "
-               "copy of the game (Nintendo Switch, v1.0.0); nothing of the game is included.", false);
+               "copy of the game (Nintendo Switch, version 1.0.0 or 1.0.2); nothing of the game is included.", false);
     opt_end();
 }
 

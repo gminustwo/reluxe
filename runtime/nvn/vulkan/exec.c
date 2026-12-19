@@ -7091,7 +7091,11 @@ static void draw_(CmdRec *r, bool indexed) {
         // closing on the player near a side, of a course card's backdrop - the map showed there)
         bool on = g_pane_ok && bw_ > 0 && ((hi > -0.999f && lo < 0.999f) || hi - lo > 1.9f || g_pane_free), past = lo < -1.001f || hi > 1.001f;
         const char *what = NULL;
-        bool in_place = on && (g_pane_free || lo < -1.2f || hi > 1.2f);
+        // (the rainbow behind New Super Luigi U's menus keeps its shape: a picture 1.306 times as wide as the screen's
+        // shape, whatever its size - it grows as they open; backdrops and frames are the screen's shape, bands far wider)
+        float tall = g_pane_hi[1] - g_pane_lo[1];
+        bool picture = tall > 1 && fabsf((hi - lo) / tall - 1.306f) < 0.03f;
+        bool in_place = on && (g_pane_free || lo < -1.2f || hi > 1.2f || (picture && past));
         if (!in_place && on && fabsf(lo + 1) < 0.01f && fabsf(hi - 1) < 0.01f) wide_band = true, what = "a band across the screen, again at the sides";
         else if (!in_place && on && hi - lo >= 1.8f && lo <= -0.9f && hi >= 0.9f) hud_k = (float)pw_ / bw_, what = "nearly the screen's width, stretched across the window";
         else if (!in_place && on && past && hi - lo < 0.5f && (hi <= -0.9f || lo >= 0.9f))

@@ -6,9 +6,11 @@
 #include <string.h>
 
 // New Super Mario Bros. U Deluxe (2019) is 32-bit ARM code (runtime/arm32.c, tools/gen32.py) drawing with NVN
-// (runtime/nvn), built with SDK 4.4.0
+// (runtime/nvn), built with SDK 4.4.0. Its update, 1.0.2, has the same
+// main, sdk and rtld byte for byte, and no game data of its own (compared 2026-12-19; main.npdm's signature differs):
+// either version's files do, and make the same game code
 const Title k_titles[TITLE_COUNT] = {
-    [TITLE_RELUXE] = {"reluxe", "Reluxe", "New Super Mario Bros. U Deluxe", "1.0.0", 0x0100EA80032EA000ull,
+    [TITLE_RELUXE] = {"reluxe", "Reluxe", "New Super Mario Bros. U Deluxe", "1.0.0 or 1.0.2", 0x0100EA80032EA000ull,
                       {0xae, 0xe6, 0xdc, 0xcc, 0x06, 0xd9, 0xc0, 0x5b}, true, "RDashRes", true},
 };
 

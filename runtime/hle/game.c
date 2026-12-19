@@ -226,17 +226,13 @@ bool game_temporal_upscalers(void) { return false; }  // (DLSS, FSR 3 / 4: they 
 // tiles and enemies past the 16:9 view are drawn and woken), and the HUD's groups go out to the window's sides
 // (rt_ui2d_pane_calc32). (Before, a set() hook - main 0xb0c42c, 2026-12-14 - changed nothing: the game takes its
 // aspect from elsewhere, and the 16:9 picture was stretched across the window.)
-// Wider than 16:9 is off for now (2026-12-18, user: "for now remove the ultrawide, we'll come back to it"): such a
-// window shows the game's 16:9 with bars, its row gone from the menu; all of the above stays for when it comes back
-// ((test) LARECOMP_WIDE=1 turns it on). LARECOMP_NO_WIDE=1: 16:9 always. Online: no wider than 16:9 either way - the
-// enemies a wide window wakes early would make it another game than the others' (a taller one only trims the
-// picture's sides).
+// LARECOMP_NO_WIDE=1: 16:9 always. Online: no wider than 16:9 - the enemies a wide window wakes early would make it
+// another game than the others' (a taller one only trims the picture's sides).
 _Atomic bool g_window_wide;  // (runtime/nvn/vulkan/device.c: the window is wider than 16:9)
 bool widescreen_allowed(void) {
-    static int off = -1, wide = -1;
+    static int off = -1;
     if (off < 0) off = getenv("LARECOMP_NO_WIDE") != NULL;
-    if (wide < 0) wide = getenv("LARECOMP_WIDE") && atoi(getenv("LARECOMP_WIDE"));
-    if (g_window_wide && (!wide || online_playing())) return false;
+    if (g_window_wide && online_playing()) return false;
     return g_settings.aspect == ASPECT_UNLOCKED && !off;
 }
 #define PROJ_DEVICE_FN 0xb0c034u
@@ -347,7 +343,10 @@ void rt_persp_set32(Cpu *c) {
     if (!g_guest.a32) return;
     float *s = (float *)c->v, shape = view_shape();
     const float base = 16.0f / 9.0f;
-    if (shape != 1.0f && fabsf(s[3] / base - 1) < 1e-3f) s[3] = base * shape;
+    if (shape == 1.0f || fabsf(s[3] / base - 1) >= 1e-3f) return;
+    s[3] = base * shape;
+    // (32:9: the world map's land ends before the window's corner does - black there; a little nearer, 1.16 times)
+    if (shape > 1.6f && !area_live() && s[2] > 0.01f && s[2] < 3) s[2] = 2 * atanf(tanf(s[2] * 0.5f) / (1 + (shape - 1.6f) * 0.4f));
 }
 
 // A wider window's course: the course's camera shows the window's width (above), but what the game draws and wakes is
@@ -384,15 +383,17 @@ static struct {
     float half;                 // half the game's own view (units)
     float scene;                // the scenery's view moved right by, in halves of the window's width
     uint32_t n;                 // areas begun (or jumped across)
-    uint64_t frame;             // the last update's (renderer_present_count)
+    uint64_t frame;             // the last update's, or the last one it was drawn in (renderer_present_count; 0: none)
 } g_area;
 static uint64_t present_now(void) { extern uint64_t renderer_present_count(void); return renderer_present_count(); }
 static bool area_live(void) { return g_area.frame && present_now() - g_area.frame < 8; }  // (a course is running)
 static float area_scene(void) { return g_area.scene; }
 // A flat camera made from the screen's box: what of the window's width that is (1: another camera, or all of it)
 static float area_cut(float w, float h) {
-    if (!area_live() || !(g_area.hidden > 0) || !(g_area.w > 1 && g_area.h > 1)) return 1;
-    return fabsf(w / g_area.w - 1) < 0.03f && fabsf(h / g_area.h - 1) < 0.03f ? 1 - g_area.hidden : 1;
+    if (!g_area.frame || !(g_area.w > 1 && g_area.h > 1)) return 1;
+    if (fabsf(w / g_area.w - 1) > 0.03f || fabsf(h / g_area.h - 1) > 0.03f) return 1;
+    g_area.frame = present_now();  // (the course is drawn: as it closes for another area its BgScrollMgr stands still)
+    return 1 - g_area.hidden;
 }
 // How much of a wide window's width is past the area, both sides together, 0..1 (the renderer's threads)
 float game_view_hidden(void) { return area_live() ? g_area.hidden : 0; }
@@ -410,7 +411,7 @@ static float follow(float now, float want, float most) { return fabsf(want - now
 #define PAUSED_PTR 0xebd8a4u  // (a static of main's: while the byte at +0x30 is set, the update returns early)
 void rt_bgscroll_enter32(Cpu *c) {
     if (!g_guest.a32 || !g_area.mgr) return;
-    uint32_t m = c->r[0], p = *(volatile uint32_t *)(uintptr_t)(MAIN_BASE + PAUSED_PTR);
+    uint32_t m = c->r[0], p = *gw32(PAUSED_PTR);
     if (m != g_area.mgr) { g_area.mgr = 0; return; }
     g_area.frame = present_now();
     if (p >= 0x10000000u && p < 0xF0000000u && *(volatile uint8_t *)(uintptr_t)(GUEST_WINDOW + p + 0x30)) return;
