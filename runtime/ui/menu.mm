@@ -523,13 +523,14 @@ static void tab_display(void) {
     {   // (runtime/hle/game.c widescreen_allowed; runtime/hle/gvk_wide.c)
         const char *aspects[] = {"Unlocked", "Original 16:9"};
         opt_choice("Aspect ratio", &g_settings.aspect, aspects, 2, ASPECT_UNLOCKED,
-                   "On a screen taller than 16:9, such as a Steam Deck's 16:10. Unlocked: the game fills the screen, "
-                   "nothing stretched - it keeps its whole height and a little of its sides is left off; the HUD and "
-                   "menus move out to the screen's top and bottom. Original 16:9: the game's own framing, with bars. "
-                   "A wider screen (21:9, 32:9) shows the game at 16:9 with bars.");
+                   "Unlocked: the game fills the screen, nothing stretched.\n\nWider than 16:9 (21:9, 32:9): more of the "
+                   "world to the sides - the courses, the map and the title - and the HUD goes out to the screen's sides "
+                   "(HUD position); menus stay in the middle. Rooms that end before the screen does, such as Toad Houses, "
+                   "have black beside them. Online co-op shows 16:9 with bars.\n\nTaller (a Steam Deck's 16:10): the "
+                   "game keeps its whole height and a little of its sides is left off; the HUD and menus move out to the "
+                   "screen's top and bottom.\n\nOriginal 16:9: the game's own framing, with bars.");
     }
-    if (!PRIME_OPTIONS && 0) {  // (off with wider screens, 2026-12-18: runtime/hle/game.c widescreen_allowed)
-        // (runtime/hle/game.c rt_ui2d_pane_calc32, runtime/nvn/vulkan/exec.c ui2d_pane_edge_side)
+    if (!PRIME_OPTIONS) {  // (runtime/hle/game.c rt_ui2d_pane_calc32, runtime/nvn/vulkan/exec.c ui2d_pane_edge_side)
         const char *places[] = {"Screen edges", "21:9", "Middle 16:9"};
         opt_choice("HUD position", &g_settings.hud, places, 3, HUD_EDGES,
                    "On a screen wider than 16:9, with the aspect ratio unlocked: where the HUD goes - the lives, star "

@@ -1196,6 +1196,17 @@ void backend_present_window(NvnTexture *t) {
         float pv[8] = {renderer_origin_lower_left() ? 1.0f : 0.0f, 0, 0, 0, crop[0], crop[1], crop[2], crop[3]};
         memcpy(g_shot_crop, crop, sizeof crop);
         vk_present_draw(cb, b, (float)vx, (float)vy, (float)vw, (float)vh, pv);
+        {   // a course's area narrower than a wide window: black beside it (runtime/hle/game.c rt_bgscroll_wide32)
+            extern float game_view_hidden(void);
+            int side = (int)lround(vw * game_view_hidden() / 2);
+            if (side > 0 && b && b->image) {
+                VkClearAttachment black = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 1}}}};
+                int x0 = (int)lround(vx), x1 = (int)lround(vx + vw), y0 = (int)lround(vy), hh = (int)lround(vy + vh) - y0;
+                VkClearRect r[2] = {{{{x0, y0}, {(uint32_t)side, (uint32_t)hh}}, 0, 1},
+                                    {{{x1 - side, y0}, {(uint32_t)side, (uint32_t)hh}}, 0, 1}};
+                vkCmdClearAttachments(cb, 1, &black, 2, r);
+            }
+        }
         static long menu_at = -1;
         if (menu_at < 0) menu_at = getenv("LARECOMP_MENU_AT") ? atol(getenv("LARECOMP_MENU_AT")) : 0;
         if (menu_at && (long)total_frames + 1 == menu_at) { extern void menu_test_open(void); menu_test_open(); }

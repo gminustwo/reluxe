@@ -226,22 +226,21 @@ bool game_temporal_upscalers(void) { return false; }  // (DLSS, FSR 3 / 4: they 
 // tiles and enemies past the 16:9 view are drawn and woken), and the HUD's groups go out to the window's sides
 // (rt_ui2d_pane_calc32). (Before, a set() hook - main 0xb0c42c, 2026-12-14 - changed nothing: the game takes its
 // aspect from elsewhere, and the 16:9 picture was stretched across the window.)
-// Wider than 16:9 is off for now (2026-12-18, user: "for now remove the ultrawide, we'll come back to it"): such a
-// window shows the game's 16:9 with bars, its row gone from the menu; all of the above stays for when it comes back
-// ((test) LARECOMP_WIDE=1 turns it on). LARECOMP_NO_WIDE=1: 16:9 always. Online: no wider than 16:9 either way - the
-// enemies a wide window wakes early would make it another game than the others' (a taller one only trims the
-// picture's sides).
+// LARECOMP_NO_WIDE=1: 16:9 always. Online: no wider than 16:9 - the enemies a wide window wakes early would make it
+// another game than the others' (a taller one only trims the picture's sides).
 _Atomic bool g_window_wide;  // (runtime/nvn/vulkan/device.c: the window is wider than 16:9)
 bool widescreen_allowed(void) {
-    static int off = -1, wide = -1;
+    static int off = -1;
     if (off < 0) off = getenv("LARECOMP_NO_WIDE") != NULL;
-    if (wide < 0) wide = getenv("LARECOMP_WIDE") && atoi(getenv("LARECOMP_WIDE"));
-    if (g_window_wide && (!wide || online_playing())) return false;
+    if (g_window_wide && online_playing()) return false;
     return g_settings.aspect == ASPECT_UNLOCKED && !off;
 }
 #define PROJ_DEVICE_FN 0xb0c034u
 #define PROJ_MAX 256
-static uint32_t g_proj[PROJ_MAX];  // projections changed: made again when the shape changes
+// The projections changed: each one's first row as the game made it and as it was left, to change again in place when
+// the window's shape does (marked dirty for the game to make again, the course's own was made without
+// coming through here in a Toad House: its Toads and blocks stretched, 2026-12-19)
+static struct { uint32_t obj; float own[4], set[4]; } g_proj[PROJ_MAX];
 static int g_nproj;
 static float g_proj_shape = 1;     // the shape they were made for
 static inline volatile uint32_t *gw32(uint32_t a) { return (volatile uint32_t *)(uintptr_t)(GUEST_WINDOW + a); }
@@ -249,11 +248,23 @@ static float view_shape(void) {
     extern double output_scale_shape(void);
     return widescreen_allowed() ? (float)output_scale_shape() : 1.0f;
 }
+static float area_cut(float w, float h), area_scene(void);
+static float scenery_zoom(float shape) { return shape > 4 / 3.0f ? 1 + (shape - 4 / 3.0f) * 0.39f : 1; }
+static bool area_live(void);
+static int projections_fit(void);
+static void fit_row(float *m, const float *own) {  // (m's first row, from the game's own)
+    float shape = view_shape(), k = fabsf(fabsf(m[5] / own[0]) / (16.0f / 9.0f) - 1) <= 1e-3f ? shape : 1;
+    for (int i = 0; i < 4; i++) m[i] = own[i] / k;
+}
 void rt_projection_device32(Cpu *c) {
     if (!g_guest.a32) return;
     float *m = (float *)(uintptr_t)(GUEST_WINDOW + c->r[2]);  // (row-major: m[0] = m00, m[5] = m11)
     const float base = 16.0f / 9.0f;
     if (!(m[0] != 0)) return;
+    int at = 0;
+    bool kept = c->r[2] == c->r[0] + 8;  // (the projection's own matrix)
+    while (kept && at < g_nproj && g_proj[at].obj != c->r[0]) at++;
+    if (kept && at < g_nproj && !memcmp(m, g_proj[at].set, 16)) memcpy(m, g_proj[at].own, 16);  // (changed already)
     // The scenery behind the course - the distant view, with its own camera - is drawn with a flicker: its projection
     // offset a hair one way, then the other, every frame (row 0 / 1's z terms, m02 / m12: +-0.0003 / 0.0005, half a
     // pixel of the Switch's 1080 lines - there a blur; the Wii U game's DistantViewMgr::calcView_ adds it too, and its
@@ -272,11 +283,18 @@ void rt_projection_device32(Cpu *c) {
         if (i == 32) i = next, next = (next + 1) % 32, last[i].obj = c->r[0];
         last[i].m2 = m2, last[i].m6 = m6;
     }
-    if (fabsf(fabsf(m[5] / m[0]) / base - 1) > 1e-3f) return;
-    if (m[15] == 1.0f && m[14] == 0.0f) {  // (orthographic: the 1280 x 720 and 1920 x 1080 screens' own stay)
-        float w = 2.0f / fabsf(m[0]);
-        if (fabsf(w - 1280.0f) < 0.5f || fabsf(w - 1920.0f) < 0.5f) return;
+    float shape = view_shape(), aspect = fabsf(m[5] / m[0]) / base;
+    bool fit = fabsf(aspect - 1) <= 1e-3f, wide = !fit && shape > 1 && fabsf(aspect / shape - 1) <= 1e-3f;
+    bool flat = m[15] == 1.0f && m[14] == 0.0f;  // (orthographic)
+    if (flat) {  // the course's own, made from BgScrollMgr's box: that one cut to the area, they show the window's width
+        float cut = area_cut(2 / fabsf(m[0]), 2 / fabsf(m[5]));
+        if (cut != 1) { for (int k = 0; k < 4; k++) m[k] *= cut; return; }
     }
+    if (!fit && !wide) return;  // (wide: rt_persp_set32 made it the window's)
+    // (any other orthographic one is a screen's own, 1920 x 1080, 1280 x 720 or a smaller picture's: the pause screen blurs the
+    // course through 960 x 540 ones - fitted as well, each of its passes squeezed the picture into the middle, with
+    // black and repeated strips beside it at 21:9 and a little larger each time at 16:10, 2026-12-19)
+    if (flat) return;
     {   // (test) LARECOMP_LOG_PROJ=<n>: the first n 16:9 matrices made, with their offsets (row 0 / 1, z terms)
         static long left = -1;
         if (left < 0) left = getenv("LARECOMP_LOG_PROJ") ? atol(getenv("LARECOMP_LOG_PROJ")) : 0;
@@ -286,14 +304,27 @@ void rt_projection_device32(Cpu *c) {
                         (unsigned long long)renderer_present_count(), c->r[0], c->r[2], m[0], m[1], m[2], m[3], m[4], m[5],
                         m[6], m[7], m[14], m[15]);
     }
-    float shape = view_shape();
-    if (c->r[2] == c->r[0] + 8) {  // (the projection's own matrix: remembered, to be made again for a new shape)
-        int i = 0;
-        while (i < g_nproj && g_proj[i] != c->r[0]) i++;
-        if (i == g_nproj && g_nproj < PROJ_MAX) g_proj[g_nproj++] = c->r[0];
-    }
     g_proj_shape = shape;
-    if (shape != 1.0f) for (int k = 0; k < 4; k++) m[k] /= shape;
+    float own[4];
+    memcpy(own, m, 16);
+    fit_row(m, own);
+    // A course's scenery behind it: some worlds' ends not far past a 16:9 view of the area's first and last screens - the
+    // snow's sky a third of a half screen left of the start: dark beside it at 21:9 and more at 32:9. The wide view of it
+    // ends where the 16:9 one did there, and over the area goes from the one to the other (g_area.scene). Past 21:9 that
+    // isn't enough (the skies are 3.5 to 3.8 halves of a 16:9 screen wide: snow from -1.28 to 2.3 about the start's
+    // middle, rock -1.47 to 2.04, an airship's -1.88 to 1.93): larger as well, 1.26 times at 32:9, and begun that much
+    // further left (scenery_zoom). (Made again every frame, its own flicker: never twice.)
+    if (fit && shape > 1 && m[15] == 0 && area_live()) {
+        float z = scenery_zoom(shape);
+        for (int k = 0; k < 8; k++) m[k] *= z;
+        for (int k = 0; k < 4; k++) m[k] -= area_scene() * m[12 + k];
+        return;
+    }
+    if (kept && at < PROJ_MAX) {
+        if (at == g_nproj) g_nproj++;
+        g_proj[at].obj = c->r[0];
+        memcpy(g_proj[at].own, own, 16), memcpy(g_proj[at].set, m, 16);
+    }
     static float logged = 1;
     if (shape != logged) {
         LOG("[wide] the game's 16:9 views made %.3f:1 (%s)\n", base * shape, shape > 1 ? "wider" : shape < 1 ? "the sides trimmed" : "16:9");
@@ -312,7 +343,10 @@ void rt_persp_set32(Cpu *c) {
     if (!g_guest.a32) return;
     float *s = (float *)c->v, shape = view_shape();
     const float base = 16.0f / 9.0f;
-    if (shape != 1.0f && fabsf(s[3] / base - 1) < 1e-3f) s[3] = base * shape;
+    if (shape == 1.0f || fabsf(s[3] / base - 1) >= 1e-3f) return;
+    s[3] = base * shape;
+    // (32:9: the world map's land ends before the window's corner does - black there; a little nearer, 1.16 times)
+    if (shape > 1.6f && !area_live() && s[2] > 0.01f && s[2] < 3) s[2] = 2 * atanf(tanf(s[2] * 0.5f) / (1 + (shape - 1.6f) * 0.4f));
 }
 
 // A wider window's course: the course's camera shows the window's width (above), but what the game draws and wakes is
@@ -323,40 +357,118 @@ void rt_persp_set32(Cpu *c) {
 // does (nsmbu-recomp's bg_scroll_wide.cpp - the same fields): the screen's (+0x28: left, bottom, right, top), the
 // last frame's (+0x38), the zoom's (+0x48), the default view's (+0x58), its width, left, middle and right (+0x68, +0x70,
 // +0x74, +0x78) and the backgrounds' two (+0x88, +0x98: y down). Only a 16:9 box: one already widened - an update
-// that returned early, leaving last frame's - stays as it is. The camera still keeps its 16:9 view in the area, so at
-// an area's ends the window shows a little past them (the backdrop, as the Wii U game's does).
+// that returned early, leaving last frame's - stays as it is.
+// Kept inside the area (2026-12-19): the game's camera keeps its 16:9 view between the area's limits (+0x18, the same
+// order), so near them a wider one showed what's past them - at 32:9 1-1's ground ending in the air left of the start -
+// and the player could walk out there (the sides of the screen box stop him). The view moves over instead, as the
+// game's own would: its middle held half the window's width from either limit (g_area.shift; the cameras, the level's
+// and the scenery's, go by these boxes). An area narrower than the window (a bonus room, a boss's) has
+// nothing to show past its limits - or another room's blocks: its middle in the window's, black beside it
+// (g_area.hidden: runtime/nvn/vulkan/device.c draws it, exec.c keeps the HUD between). The game draws the level through flat cameras
+// made from the screen's box, its middle and size (the scenery behind it through a perspective one, rt_persp_set32's or
+// rt_projection_device32's): the box cut to the area, they are given the window's width back there (area_cut).
+// Limits that jump (a boss's
+// gate closing) are followed over some frames; a new area at once.
+// The game works out the next frame's camera from this one's box: the update starts (HOOKS: main 0x9fc54c, rt_bgscroll_
+// enter32) with the boxes as it made them, or the shift would move its camera.
 static inline float gwf(uint32_t a) { union { uint32_t u; float f; } v = {*gw32(a)}; return v.f; }
 static inline void gwf_set(uint32_t a, float f) { union { float f; uint32_t u; } v = {f}; *gw32(a) = v.u; }
-static bool widen_box(uint32_t m, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, float kx) {
+static const uint8_t k_box_x[] = {0x28, 0x30, 0x38, 0x40, 0x48, 0x50, 0x58, 0x60, 0x88, 0x90, 0x98, 0xa0, 0x68, 0x70, 0x74, 0x78};
+enum { N_BOX_X = sizeof k_box_x };
+static struct {
+    uint32_t mgr;               // BgScrollMgr, its boxes changed (0: not now)
+    uint32_t own[N_BOX_X], set[N_BOX_X];  // ... from, to
+    float mid, shift, hidden;   // the game's own middle, what the view is moved by (units), how much of it is black (0..1)
+    float w, h;                 // the screen's box as it was left
+    float half;                 // half the game's own view (units)
+    float scene;                // the scenery's view moved right by, in halves of the window's width
+    uint32_t n;                 // areas begun (or jumped across)
+    uint64_t frame;             // the last update's, or the last one it was drawn in (renderer_present_count; 0: none)
+} g_area;
+static uint64_t present_now(void) { extern uint64_t renderer_present_count(void); return renderer_present_count(); }
+static bool area_live(void) { return g_area.frame && present_now() - g_area.frame < 8; }  // (a course is running)
+static float area_scene(void) { return g_area.scene; }
+// A flat camera made from the screen's box: what of the window's width that is (1: another camera, or all of it)
+static float area_cut(float w, float h) {
+    if (!g_area.frame || !(g_area.w > 1 && g_area.h > 1)) return 1;
+    if (fabsf(w / g_area.w - 1) > 0.03f || fabsf(h / g_area.h - 1) > 0.03f) return 1;
+    g_area.frame = present_now();  // (the course is drawn: as it closes for another area its BgScrollMgr stands still)
+    return 1 - g_area.hidden;
+}
+// How much of a wide window's width is past the area, both sides together, 0..1 (the renderer's threads)
+float game_view_hidden(void) { return area_live() ? g_area.hidden : 0; }
+
+static bool widen_box(uint32_t m, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, float kx, float shift, float cut) {
     float l = gwf(m + x0), r = gwf(m + x1), w = fabsf(r - l), h = fabsf(gwf(m + y1) - gwf(m + y0));
     if (!(w > 1 && h > 1 && w < 1e6f) || fabsf(w / h / (16.0f / 9.0f) - 1) > 0.02f) return false;
     float mid = (l + r) * 0.5f;
-    gwf_set(m + x0, mid + (l - mid) * kx), gwf_set(m + x1, mid + (r - mid) * kx);
+    kx *= 1 - cut;
+    gwf_set(m + x0, mid + (l - mid) * kx + shift), gwf_set(m + x1, mid + (r - mid) * kx + shift);
     return true;
 }
+static float follow(float now, float want, float most) { return fabsf(want - now) <= most ? want : now + (want > now ? most : -most); }
+
+#define PAUSED_PTR 0xebd8a4u  // (a static of main's: while the byte at +0x30 is set, the update returns early)
+void rt_bgscroll_enter32(Cpu *c) {
+    if (!g_guest.a32 || !g_area.mgr) return;
+    uint32_t m = c->r[0], p = *gw32(PAUSED_PTR);
+    if (m != g_area.mgr) { g_area.mgr = 0; return; }
+    g_area.frame = present_now();
+    if (p >= 0x10000000u && p < 0xF0000000u && *(volatile uint8_t *)(uintptr_t)(GUEST_WINDOW + p + 0x30)) return;
+    for (int i = 0; i < N_BOX_X; i++)
+        if (*gw32(m + k_box_x[i]) == g_area.set[i]) *gw32(m + k_box_x[i]) = g_area.own[i];
+    g_area.mgr = 0;
+}
+
 void rt_bgscroll_wide32(Cpu *c) {
     if (!g_guest.a32) return;
     float kx = view_shape();
     uint32_t m = c->r[4];
     extern uint32_t g_bgscroll;  // (steps.c)
     g_bgscroll = m;
-    if (!(kx > 1.0001f) || m < 0x10000000u || m >= 0xF0000000u || (m & 3)) return;
-    bool screen = widen_box(m, 0x28, 0x2c, 0x30, 0x34, kx);
-    widen_box(m, 0x38, 0x3c, 0x40, 0x44, kx);
-    widen_box(m, 0x48, 0x4c, 0x50, 0x54, kx);
-    widen_box(m, 0x58, 0x5c, 0x60, 0x64, kx);
-    widen_box(m, 0x88, 0x8c, 0x90, 0x94, kx);
-    widen_box(m, 0x98, 0x9c, 0xa0, 0xa4, kx);
-    float l = gwf(m + 0x70), r = gwf(m + 0x78), h = fabsf(gwf(m + 0x6c));
-    if (h > 1 && fabsf(fabsf(r - l) / h / (16.0f / 9.0f) - 1) <= 0.02f) {
-        float mid = gwf(m + 0x74), nl = mid + (l - mid) * kx, nr = mid + (r - mid) * kx;
-        gwf_set(m + 0x70, nl), gwf_set(m + 0x78, nr), gwf_set(m + 0x68, nr - nl);
+    if (!(kx > 1.0001f) || m < 0x10000000u || m >= 0xF0000000u || (m & 3)) { g_area.frame = 0; return; }
+    for (int i = 0; i < N_BOX_X; i++) g_area.own[i] = *gw32(m + k_box_x[i]);
+    float l = gwf(m + 0x28), r = gwf(m + 0x30), mid = (l + r) * 0.5f, half = (r - l) * 0.5f * kx, shift = 0, hidden = 0;
+    float lo = gwf(m + 0x18), hi = gwf(m + 0x20);
+    if (half > 1 && hi - lo > 1 && fabsf(lo) < 1e6f && fabsf(hi) < 1e6f) {
+        float room = fmaxf((hi - lo) * 0.5f, half / kx);  // (never narrower than the game's own view)
+        if (room < half) hidden = 1 - room / half, shift = (lo + hi) * 0.5f - mid;
+        else shift = fminf(fmaxf(mid, lo + half), hi - half) - mid;
+        bool same = area_live() && fabsf(mid - g_area.mid) < 64;
+        if (same) {
+            float most = fabsf(mid - g_area.mid) + 2;
+            shift = follow(g_area.shift, shift, most), hidden = follow(g_area.hidden, hidden, most / half);
+        } else {
+            g_area.n++;
+        }
+        g_area.half = half / kx;
+        float seen = half * (1 - hidden), from = lo + seen, to = hi - seen;  // (the middle's way through the area)
+        float t = to - from > 1 ? fminf(fmaxf((mid + shift - from) / (to - from), 0), 1) : 0.5f;
+        float z = scenery_zoom(kx);  // (its first screen from z halves of a 16:9 one left of the start's middle, 1 at 21:9)
+        g_area.scene = (1 - 2 * t) * fmaxf(seen / half - z * z / kx, 0);
     }
-    static float logged;
-    if (screen && logged != kx) {
-        logged = kx;
-        LOG("[wide] the course's view (BgScrollMgr @%#x) widened %.3fx: x %.1f .. %.1f, y %.1f .. %.1f\n", m, kx,
-            gwf(m + 0x28), gwf(m + 0x30), gwf(m + 0x2c), gwf(m + 0x34));
+    g_area.mid = mid, g_area.shift = shift, g_area.hidden = hidden;
+    g_area.frame = present_now();
+    bool screen = widen_box(m, 0x28, 0x2c, 0x30, 0x34, kx, shift, hidden);
+    widen_box(m, 0x38, 0x3c, 0x40, 0x44, kx, shift, hidden);
+    widen_box(m, 0x48, 0x4c, 0x50, 0x54, kx, shift, hidden);
+    widen_box(m, 0x58, 0x5c, 0x60, 0x64, kx, shift, hidden);
+    widen_box(m, 0x88, 0x8c, 0x90, 0x94, kx, shift, hidden);
+    widen_box(m, 0x98, 0x9c, 0xa0, 0xa4, kx, shift, hidden);
+    float vl = gwf(m + 0x70), vr = gwf(m + 0x78), h = fabsf(gwf(m + 0x6c));
+    if (h > 1 && fabsf(fabsf(vr - vl) / h / (16.0f / 9.0f) - 1) <= 0.02f) {
+        float vm = gwf(m + 0x74), k = kx * (1 - hidden), nl = vm + (vl - vm) * k + shift, nr = vm + (vr - vm) * k + shift;
+        gwf_set(m + 0x70, nl), gwf_set(m + 0x74, vm + shift), gwf_set(m + 0x78, nr), gwf_set(m + 0x68, nr - nl);
+    }
+    for (int i = 0; i < N_BOX_X; i++) g_area.set[i] = *gw32(m + k_box_x[i]);
+    g_area.mgr = m, g_area.w = gwf(m + 0x30) - gwf(m + 0x28), g_area.h = fabsf(gwf(m + 0x34) - gwf(m + 0x2c));
+    static float logged, llo, lhi;
+    if (screen && (logged != kx || llo != lo || lhi != hi)) {
+        static int n;
+        logged = kx, llo = lo, lhi = hi;
+        if (n++ < 200)
+            LOG("[wide] the course's view widened %.3fx: x %.1f .. %.1f in the area's %.1f .. %.1f (moved %.1f, %.0f%% of the "
+                "window past it)\n", kx, gwf(m + 0x28), gwf(m + 0x30), lo, hi, shift, hidden * 100);
     }
 }
 
@@ -374,6 +486,7 @@ void rt_bgscroll_wide32(Cpu *c) {
 // moves a marked draw's 16:9 box to the window's side its origin is on. (Matrices are made again only when something
 // changes: the mark stays.) LARECOMP_NO_HUD_MARK=1: no marks (the HUD stays in the middle).
 #define UI2D_EDGE_MARK 4.0f
+#define UI2D_FREE_MARK 16.0f
 // (a layout's own panes - its root's children; the map's Map View arrows one level further down)
 static const char *const k_edge_panes[] = {
     "N_ZankiAll_00", "N_Coin_00", "N_TimerScore_00", "N_Light_00",  // a course's: lives, coins, score and time
@@ -383,12 +496,35 @@ static const char *const k_edge_panes[] = {
 };
 static const char *const k_edge_panes2[] = {"P_ArrowL_00", "P_ArrowR_00"};  // (Map View's arrows: N_Arrow_00's)
 static inline bool ui2d_ptr(uint32_t a) { return a >= 0x10000000u && a < 0xF0000000u && !(a & 3); }
+// The shapes that close on the player and open again (W_WipeCircle_00, W_WipeMario_00, W_WipeKuppa_00, W_WipeKinoko_00:
+// a layout each, its root's child): the game places one where the player is in the window's wide view, on its 16:9
+// screen - drawn in the window's middle it was that much too near the middle, the player outside the circle. The one that
+// opens an area is placed before its BgScrollMgr's first update (rt_bgscroll_wide32), in the 16:9 view: right for that
+// one, but for what the wide view has moved over since. (Which: whether an area began after the place was set.) Placed
+// again from its parent's matrix, so it can be done any number of times.
+static void wipe_place(uint32_t p) {
+    float shape = view_shape();
+    uint32_t q = *gw32(p + 0xc);
+    if (!(shape > 1.0001f) || !ui2d_ptr(q)) return;
+    float x = gwf(q + 0x50) * gwf(p + 0x18) + gwf(q + 0x54) * gwf(p + 0x1c) + gwf(q + 0x5c);
+    static struct { uint32_t pane; float x; uint32_t area; } seen[16];
+    static int next;
+    int i = 0;
+    while (i < 16 && seen[i].pane != p) i++;
+    if (i == 16) i = next, next = (next + 1) % 16, seen[i].pane = p, seen[i].x = 1e9f;
+    if (seen[i].x != x) seen[i].x = x, seen[i].area = g_area.n;
+    if (seen[i].area != g_area.n && area_live() && g_area.half > 1) x -= g_area.shift * 640 / g_area.half;
+    else x *= shape * (1 - game_view_hidden());
+    gwf_set(p + 0x5c, x);
+    gwf_set(p + 0x78, UI2D_FREE_MARK);  // (every piece drawn, past the 16:9 screen too: exec.c g_pane_free)
+}
 void rt_ui2d_pane_calc32(Cpu *c) {
     static int off = -1;
     if (off < 0) off = getenv("LARECOMP_NO_HUD_MARK") != NULL;
     uint32_t p = c->r[8];
     if (off || !g_guest.a32 || !ui2d_ptr(p)) return;
     const char *name = (const char *)(uintptr_t)(GUEST_WINDOW + p + 0x88);
+    if (!strncmp(name, "W_Wipe", 6)) { wipe_place(p); return; }
     if ((name[0] != 'N' && name[0] != 'P') || (name[1] != '_' && (name[1] != 'a' || name[2] != '_'))) return;
     uint32_t parent = *gw32(p + 0xc), grand = ui2d_ptr(parent) ? *gw32(parent + 0xc) : 1;
     if (!ui2d_ptr(parent)) return;
@@ -408,20 +544,29 @@ void rt_ui2d_pane_calc32(Cpu *c) {
 }
 
 // Each frame (game_pace_present): a new shape (the window resized, fullscreen, the setting) - the projections seen are
-// marked dirty, so the game makes their matrices again and rt_projection_device32 changes them for it. One that is
+// fitted to it in place, and the game makes their device matrices again. One that is
 // gone (its memory no longer a sead::Projection: its class's doUpdateDeviceMatrix isn't 0xb0c034) is forgotten.
+static int projections_fit(void) {
+    int n = 0;
+    for (int i = 0; i < g_nproj; i++) {
+        uint32_t o = g_proj[i].obj, vt = *gw32(o);
+        if (vt < 0x200000u || vt >= 0x2200000u || *gw32(vt + 0x30) != PROJ_DEVICE_FN) continue;
+        g_proj[n] = g_proj[i];
+        float *m = (float *)(uintptr_t)(GUEST_WINDOW + o + 8);
+        if (!memcmp(m, g_proj[n].set, 16)) {  // (else the game made it again meanwhile: rt_projection_device32's next)
+            fit_row(m, g_proj[n].own);
+            memcpy(g_proj[n].set, m, 16);
+            *(volatile uint8_t *)(uintptr_t)(GUEST_WINDOW + o + 5) = 1;  // (mDeviceDirty)
+        }
+        n++;
+    }
+    return g_nproj = n;
+}
 static void projections_frame(void) {
     float shape = view_shape();
     if (shape == g_proj_shape || !g_nproj) return;
-    int kept = 0, marked = 0;
-    for (int i = 0; i < g_nproj; i++) {
-        uint32_t o = g_proj[i], vt = *gw32(o);
-        if (vt < 0x200000u || vt >= 0x2200000u || *gw32(vt + 0x30) != PROJ_DEVICE_FN) continue;
-        *(volatile uint8_t *)gw32(o + 4) = 1;  // (mDirty)
-        g_proj[kept++] = o, marked++;
-    }
-    g_nproj = kept;
-    LOG("[wide] the window's shape changed (%.3f -> %.3f): %d views made again\n", g_proj_shape, shape, marked);
+    int marked = projections_fit();
+    LOG("[wide] the window's shape changed (%.3f -> %.3f): %d views fitted\n", g_proj_shape, shape, marked);
     g_proj_shape = shape;
 }
 

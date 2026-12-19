@@ -82,7 +82,7 @@ body:
     attributes:
       label: Before you send it
       options:
-        - label: "I set Reluxe up from my own copy of New Super Mario Bros. U Deluxe (version 1.0.0)"
+        - label: "I set Reluxe up from my own copy of New Super Mario Bros. U Deluxe (version 1.0.0 or 1.0.2)"
           required: true
         - label: The log I attached is from the play session where the problem happened, not from a later start of Reluxe (I checked its date and time)
           required: true

@@ -14,7 +14,7 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
 
 > [!NOTE]
 > **No game files are included.** You need your own copy of New Super Mario Bros. U Deluxe for Nintendo Switch,
-> version **1.0.0** (the game never had an update), dumped from your own console. Nothing from the game is in this
+> version **1.0.0 or 1.0.2** (the same game in both), dumped from your own console. Nothing from the game is in this
 > repository or in the release downloads; the game is recompiled on your PC from your files the first time you set
 > it up.
 
@@ -36,9 +36,12 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
 - Any resolution up to 8K: the whole picture is drawn at your display's resolution (Match display), or at a share
   of it, or at a fixed height; anisotropic texture filtering; SMAA or FXAA; AMD FSR 1 when drawing below the
   display's resolution; V-Sync off, mailbox, FIFO or FIFO relaxed
+- Ultrawide (21:9, 32:9): more of the world to the sides - the courses, the map, the title - with nothing stretched,
+  and the HUD out at the screen's sides (or at 21:9's edges, or in the middle: HUD position); menus stay in the middle,
+  and rooms that end before the screen does have black beside them
 - A Steam Deck's 16:10 screen filled: the game keeps its whole height and a little of its sides is left off, nothing
   stretched; the HUD and menus keep their shape and move out to the screen's top and bottom (in Steam's Game Mode it
-  starts fullscreen). Original 16:9, with bars, is an option. Wider screens (21:9, 32:9) show the game at 16:9 with bars
+  starts fullscreen). Original 16:9, with bars, is an option
 - HDR: the bright parts of the world - the sun on the clouds, fire, lava, glints - go past paper white up to your
   display's peak, while the HUD stays at its own white; peak, paper white and HUD brightness settings
 - Gameplay tab: save after every course (on by default; the game saves as it does after a tower or castle), retry
@@ -75,7 +78,7 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
 - A graphics card with a Vulkan 1.3 driver (any current NVIDIA, AMD or Intel driver). A 64-bit x86 CPU with SSE4.2;
   AVX2 (2013 or newer) runs the game code faster
 - 8 GB of RAM, and about 4 GB of disk once set up (the game files and the recompiled game)
-- Your own New Super Mario Bros. U Deluxe game files, version 1.0.0, **extracted**: a folder holding `exefs` and
+- Your own New Super Mario Bros. U Deluxe game files, version 1.0.0 or 1.0.2, **extracted**: a folder holding `exefs` and
   `romfs` (in Ryujinx: right-click the game, Extract Data -> ExeFS, and again -> RomFS), or a
   [`.nup`](https://github.com/a55uka/nup) file of your dump. Reluxe never asks for keys.
 

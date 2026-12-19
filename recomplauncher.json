@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "base",
-      "label": "New Super Mario Bros. U Deluxe v1.0.0: its .nup package, or the extracted exefs + romfs",
+      "label": "New Super Mario Bros. U Deluxe v1.0.0 or 1.0.2: its .nup package, or the extracted exefs + romfs",
       "role": "game",
       "formats": [
         {
