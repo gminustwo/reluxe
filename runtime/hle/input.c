@@ -1015,7 +1015,7 @@ void input_frame(uint64_t frame) {
     for (int i = 0; i < 2; i++)  // a wheel notch's binding lets go
         if (wheel_frames[i] && !--wheel_frames[i]) { keys_down[i ? BIND_WHEEL_DOWN : BIND_WHEEL_UP] = 0; recompute_keyboard(); }
     host_test_frame(frame);
-    motion_frame(frame);  // (LARECOMP_GYRO_TEST)
+    if (!script_by_step()) motion_frame(frame);  // (LARECOMP_GYRO_TEST, _SHAKE_TEST)
     extern void debug_peek32_frame(uint64_t frame);
     debug_peek32_frame(frame);
     if (script_by_step()) return;  // (fill_state)
@@ -1102,7 +1102,7 @@ static void fill_state(Cpu *c) {
     if (id == 0) {
         extern void steps_step(uint64_t step);  // (tests: steps.c)
         steps_step((uint64_t)sampling);
-        if (script_by_step()) script_frame((uint64_t)sampling);
+        if (script_by_step()) script_frame((uint64_t)sampling), motion_frame((uint64_t)sampling);
     }
     static int nlog;
     if (nlog < 6 && (sampling % 600) == 1) { nlog++; LOG("[input] GetNpadState id %#x lr %llx\n", id, c->x[30]); }

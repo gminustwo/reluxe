@@ -25,6 +25,7 @@
 
 extern bool menu_input_captured(void);  // runtime/ui/menu.mm
 extern bool game_in_play(void);         // runtime/hle/game.c
+void motion_player(int player, SDL_Gamepad *pad);  // runtime/hle/motion.c
 
 typedef struct {
     SDL_Gamepad *pad;  // (the event loop's)
@@ -100,6 +101,7 @@ void pads_added(SDL_JoystickID id) {
 
 static void player_clear(int p) {
     Player *q = &g_p[p];
+    if (q->pad) motion_player(p, NULL);
     q->on = false, q->buttons = 0;
     for (int i = 0; i < 4; i++) q->st[i] = 0;
     for (int d = 0; d < 2; d++) q->vib[d][0] = q->vib[d][1] = 0;
@@ -115,8 +117,9 @@ void pads_removed(SDL_JoystickID id) {
     }
     if (p) {
         LOG("[input] player %d's controller is gone\n", p + 1);
-        SDL_CloseGamepad(g_p[p].pad);
+        SDL_Gamepad *gone = g_p[p].pad;
         player_clear(p);
+        SDL_CloseGamepad(gone);
         notice(p, true);
     }
 }
@@ -136,6 +139,7 @@ SDL_Gamepad *pads_pressed(SDL_JoystickID id, bool p1_free) {
     SDL_SetGamepadPlayerIndex(pad, p);  // (its player lights)
     q->on = true;
     LOG("[input] player %d: %s (%04x:%04x)\n", p + 1, g_names[p], SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad));
+    motion_player(p, pad);
     notice(p, false);
     return NULL;
 }
@@ -195,7 +199,7 @@ void pads_pump(SDL_Gamepad *p1, bool no_rumble) {
         if (!was) {  // every controller but player 1's is let go of
             while (g_nwait) SDL_CloseGamepad(g_wait[--g_nwait].pad);
             for (int p = 1; p < PADS_PLAYERS; p++)
-                if (g_p[p].pad) { SDL_CloseGamepad(g_p[p].pad); player_clear(p); }
+                if (g_p[p].pad) { SDL_Gamepad *gone = g_p[p].pad; player_clear(p); SDL_CloseGamepad(gone); }
         } else if (!input_leave_pads()) {
             int n = 0;
             SDL_JoystickID *ids = SDL_GetGamepads(&n), mine = p1 ? SDL_GetGamepadID(p1) : 0;
