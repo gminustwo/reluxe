@@ -6039,6 +6039,8 @@ static bool shows_movie(Prog *pr);
 // the whole target, tall_vs)
 static bool g_pane_ok;
 static float g_pane_lo[2], g_pane_hi[2];
+static bool g_pane_free;  // (marked to be drawn wherever it is: game.c wipe_place)
+static int g_pane_out;  // (which way it lies from its pane's own place: 1 to the right, -1 to the left, 0 about it)
 static bool ui2d_pane_covers_screen(void) {
     extern bool game_ui_3d_by_depth(void);
     Range u = st.ubuf[0][0];
@@ -6055,6 +6057,9 @@ static bool ui2d_pane_covers_screen(void) {
     }
     bool covers = lo[0] <= -0.99f && hi[0] >= 0.99f && lo[1] <= -0.99f && hi[1] >= 0.99f;
     g_pane_ok = true;
+    float cx = (R[2] + R[0] * 0.5f) * (P[0] * M[0] < 0 ? -1 : 1);
+    g_pane_out = cx > R[0] * 0.2f ? 1 : cx < -R[0] * 0.2f ? -1 : 0;
+    g_pane_free = fabsf(M[10]) > 8 && fabsf(M[10]) < 64;
     memcpy(g_pane_lo, lo, sizeof lo), memcpy(g_pane_hi, hi, sizeof hi);
     if (g_debug_frame) LOG("[draw]   2D pane: x %.3f .. %.3f, y %.3f .. %.3f%s\n", lo[0], hi[0], lo[1], hi[1],
                            covers ? ": the whole screen" : "");
@@ -6109,7 +6114,7 @@ static int ui2d_pane_edge_side(void) {
         return 0;
     if (g_debug_frame) LOG("[draw]   2D pane: z scale %g (a HUD group's: 4), at x %.3f\n", mark, x);
     float a = fabsf(mark);
-    if (!(a > 1.5f && a < 64) || !isfinite(x)) return 0;
+    if (!(a > 1.5f && a < 8) || !isfinite(x)) return 0;
     return x < 0 ? -1 : 1;
 }
 // What ui_boxed last made of a draw: 0 not the game's 2D (the scene, a composite), 1 its 2D over the whole 16:9
@@ -7010,6 +7015,8 @@ static void draw_(CmdRec *r, bool indexed) {
         pass_size(&pw, &ph);
         float u = fminf(pass_sx, pass_sy), bw = st.rt.color[0]->width * u, bh = st.rt.color[0]->height * u;
         float tw = place == HUD_21_9 ? fminf((float)pw, bh * 21 / 9) : (float)pw;  // (the width the HUD spans)
+        extern float game_view_hidden(void);  // (an area narrower than the window: black beside it, the HUD inside)
+        tw = fmaxf(bw, fminf(tw, pw * (1 - game_view_hidden())));
         hud_far = floorf((tw - bw) * 0.5f);
         int edge_side = 0;
         if (visor_film(g_cur_fs_hash)) hud_k = (float)pw / bw;
@@ -7067,8 +7074,11 @@ static void draw_(CmdRec *r, bool indexed) {
     //  - a thin piece at an edge, reaching past it (the map's frame at the sides: a shadow mostly off a 16:9 screen):
     //    out to the window's edge with the box (drawn in place, it was a dark stripe across the map);
     //  - anything else across an edge (a cloud drifting by): in place, past the box's side.
+    //  - a backdrop's outer quarter that ends before a very wide window does (32:9: a course card's, the black around the
+    //    circle closing on the player): its outer half again from there (wide_more) - pattern or black, as it is.
     // Wholly off the screen - a piece waiting to slide in, a card's edge shadows - stays cut away, as on a 16:9 screen.
     bool wide_vs = false, wide_band = false;
+    int wide_more = 0;
     extern bool game_ui_3d_by_depth(void);
     if (boxed && !edge && !hud && hud_k == 1 && pass_sx > pass_sy * 1.01f && !pr->has_gs && !pr->gs_emul &&
         game_ui_3d_by_depth()) {
@@ -7077,9 +7087,11 @@ static void draw_(CmdRec *r, bool indexed) {
         int pw_, ph_;
         pass_size(&pw_, &ph_);
         float bw_ = st.rt.color[0]->width * fminf(pass_sx, pass_sy);
-        bool on = g_pane_ok && hi > -0.999f && lo < 0.999f && bw_ > 0, past = lo < -1.001f || hi > 1.001f;
+        // (a piece wider than the screen counts even when it's all past it: a quarter of the black around the circle
+        // closing on the player near a side, of a course card's backdrop - the map showed there)
+        bool on = g_pane_ok && bw_ > 0 && ((hi > -0.999f && lo < 0.999f) || hi - lo > 1.9f || g_pane_free), past = lo < -1.001f || hi > 1.001f;
         const char *what = NULL;
-        bool in_place = on && (lo < -1.2f || hi > 1.2f);
+        bool in_place = on && (g_pane_free || lo < -1.2f || hi > 1.2f);
         if (!in_place && on && fabsf(lo + 1) < 0.01f && fabsf(hi - 1) < 0.01f) wide_band = true, what = "a band across the screen, again at the sides";
         else if (!in_place && on && hi - lo >= 1.8f && lo <= -0.9f && hi >= 0.9f) hud_k = (float)pw_ / bw_, what = "nearly the screen's width, stretched across the window";
         else if (!in_place && on && past && hi - lo < 0.5f && (hi <= -0.9f || lo >= 0.9f))
@@ -7089,7 +7101,11 @@ static void draw_(CmdRec *r, bool indexed) {
             ShaderKey vk2 = vkey;
             vk2.x_mode |= 4;
             Prog *p2 = get_program(st.program, &vk2, &fkey, cls0);
-            if (p2 && atomic_load(&p2->state) == 1) pr = p2, wide_vs = true, what = "past the screen's sides, drawn to the window's";
+            if (p2 && atomic_load(&p2->state) == 1) {
+                pr = p2, wide_vs = true, what = "past the screen's sides, drawn to the window's";
+                float side = (float)pw_ / bw_;  // (the window's side, in halves of the screen's width)
+                if ((hi - lo > 1.9f || g_pane_free) && ((g_pane_out > 0 && hi < side) || (g_pane_out < 0 && lo > -side))) wide_more = g_pane_out;
+            }
         }
         if (g_debug_frame && what) LOG("[draw]   wide: %s\n", what);
     }
@@ -7694,6 +7710,29 @@ static void draw_(CmdRec *r, bool indexed) {
         free(hud_split.inst_side);
     } else if (!use_index) vkCmdDraw(cb, count, inst, first, base_inst);
     else vkCmdDrawIndexed(cb, icount, inst, 0, base_vertex, base_inst);
+    if (wide_more) {  // (its outer half, moved out by as much, into what it left of the window)
+        int tw_, th_;
+        pass_size(&tw_, &th_);
+        float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx, step = (g_pane_hi[0] - g_pane_lo[0]) * 0.5f;
+        float at = wide_more > 0 ? g_pane_hi[0] : g_pane_lo[0], end = tw_ / vw + 0.01f;
+        VkRect2D sc = scissor_rect();
+        for (int k = 1; k <= 4 && wide_more * at < end; k++, at += wide_more * step) {
+            float trs0[4] = {vw / (float)tw_, 1, (2 * vx + vw) / (float)tw_ - 1 + wide_more * k * step * vw / (float)tw_, 0};
+            VkDescriptorSet vs = stage_set(pr, pr->set_layout[0], 0, 0, pr->vi, trs0, 0, 0, 0, NULL);
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, 1, &vs, 0, NULL);
+            int a = (int)lroundf(vx + (at + 1) * 0.5f * vw), b = (int)lroundf(vx + (at + wide_more * step + 1) * 0.5f * vw);
+            int x0 = a < b ? a : b, x1 = a < b ? b : a;
+            if (x0 < sc.offset.x) x0 = sc.offset.x;
+            if (x1 > sc.offset.x + (int)sc.extent.width) x1 = sc.offset.x + (int)sc.extent.width;
+            if (x1 <= x0) continue;
+            VkRect2D part = {{x0, sc.offset.y}, {(uint32_t)(x1 - x0), sc.extent.height}};
+            vkCmdSetScissor(cb, 0, 1, &part);
+            ss.sc = part;
+            if (!use_index) vkCmdDraw(cb, count, inst, first, base_inst);
+            else vkCmdDrawIndexed(cb, icount, inst, 0, base_vertex, base_inst);
+        }
+        apply_scissor();
+    }
     if (wide_band) {  // (again the box's width to each side: its own box, beside the 16:9 one)
         float ox = vp_ox, step = vp[2] * vp_sx;
         for (int side = -1; side <= 1; side += 2) {
