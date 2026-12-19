@@ -242,7 +242,7 @@ bool widescreen_allowed(void) {
 #define PROJ_DEVICE_FN 0xb0c034u
 #define PROJ_MAX 256
 // The projections changed: each one's first row as the game made it and as it was left, to change again in place when
-// the window's shape or the shift does (marked dirty for the game to make again, the course's own was made without
+// the window's shape does (marked dirty for the game to make again, the course's own was made without
 // coming through here in a Toad House: its Toads and blocks stretched, 2026-12-19)
 static struct { uint32_t obj; float own[4], set[4]; } g_proj[PROJ_MAX];
 static int g_nproj;
@@ -252,12 +252,13 @@ static float view_shape(void) {
     extern double output_scale_shape(void);
     return widescreen_allowed() ? (float)output_scale_shape() : 1.0f;
 }
-static float area_shift(void);
-static float area_cut(float w, float h);
+static float area_cut(float w, float h), area_scene(void);
+static float scenery_zoom(float shape) { return shape > 4 / 3.0f ? 1 + (shape - 4 / 3.0f) * 0.39f : 1; }
+static bool area_live(void);
 static int projections_fit(void);
 static void fit_row(float *m, const float *own) {  // (m's first row, from the game's own)
-    float shape = view_shape(), shift = area_shift(), k = fabsf(fabsf(m[5] / own[0]) / (16.0f / 9.0f) - 1) <= 1e-3f ? shape : 1;
-    for (int i = 0; i < 4; i++) m[i] = own[i] / k - shift * m[12 + i];
+    float shape = view_shape(), k = fabsf(fabsf(m[5] / own[0]) / (16.0f / 9.0f) - 1) <= 1e-3f ? shape : 1;
+    for (int i = 0; i < 4; i++) m[i] = own[i] / k;
 }
 void rt_projection_device32(Cpu *c) {
     if (!g_guest.a32) return;
@@ -311,6 +312,18 @@ void rt_projection_device32(Cpu *c) {
     float own[4];
     memcpy(own, m, 16);
     fit_row(m, own);
+    // A course's scenery behind it: some worlds' ends not far past a 16:9 view of the area's first and last screens - the
+    // snow's sky a third of a half screen left of the start: dark beside it at 21:9 and more at 32:9. The wide view of it
+    // ends where the 16:9 one did there, and over the area goes from the one to the other (g_area.scene). Past 21:9 that
+    // isn't enough (the skies are 3.5 to 3.8 halves of a 16:9 screen wide: snow from -1.28 to 2.3 about the start's
+    // middle, rock -1.47 to 2.04, an airship's -1.88 to 1.93): larger as well, 1.26 times at 32:9, and begun that much
+    // further left (scenery_zoom). (Made again every frame, its own flicker: never twice.)
+    if (fit && shape > 1 && m[15] == 0 && area_live()) {
+        float z = scenery_zoom(shape);
+        for (int k = 0; k < 8; k++) m[k] *= z;
+        for (int k = 0; k < 4; k++) m[k] -= area_scene() * m[12 + k];
+        return;
+    }
     if (kept && at < PROJ_MAX) {
         if (at == g_nproj) g_nproj++;
         g_proj[at].obj = c->r[0];
@@ -349,8 +362,8 @@ void rt_persp_set32(Cpu *c) {
 // Kept inside the area (2026-12-19): the game's camera keeps its 16:9 view between the area's limits (+0x18, the same
 // order), so near them a wider one showed what's past them - at 32:9 1-1's ground ending in the air left of the start -
 // and the player could walk out there (the sides of the screen box stop him). The view moves over instead, as the
-// game's own would: its middle held half the window's width from either limit (g_area.shift; the cameras follow with a
-// shift of their projections, rt_projection_device32). An area narrower than the window (a bonus room, a boss's) has
+// game's own would: its middle held half the window's width from either limit (g_area.shift; the cameras, the level's
+// and the scenery's, go by these boxes). An area narrower than the window (a bonus room, a boss's) has
 // nothing to show past its limits - or another room's blocks: its middle in the window's, black beside it
 // (g_area.hidden: runtime/nvn/vulkan/device.c draws it, exec.c keeps the HUD between). The game draws the level through flat cameras
 // made from the screen's box, its middle and size (the scenery behind it through a perspective one, rt_persp_set32's or
@@ -367,15 +380,15 @@ static struct {
     uint32_t mgr;               // BgScrollMgr, its boxes changed (0: not now)
     uint32_t own[N_BOX_X], set[N_BOX_X];  // ... from, to
     float mid, shift, hidden;   // the game's own middle, what the view is moved by (units), how much of it is black (0..1)
-    float ndc;                  // the shift in halves of the window's width
     float w, h;                 // the screen's box as it was left
     float half;                 // half the game's own view (units)
+    float scene;                // the scenery's view moved right by, in halves of the window's width
     uint32_t n;                 // areas begun (or jumped across)
     uint64_t frame;             // the last update's (renderer_present_count)
 } g_area;
 static uint64_t present_now(void) { extern uint64_t renderer_present_count(void); return renderer_present_count(); }
 static bool area_live(void) { return g_area.frame && present_now() - g_area.frame < 8; }  // (a course is running)
-static float area_shift(void) { return area_live() ? g_area.ndc : 0; }
+static float area_scene(void) { return g_area.scene; }
 // A flat camera made from the screen's box: what of the window's width that is (1: another camera, or all of it)
 static float area_cut(float w, float h) {
     if (!area_live() || !(g_area.hidden > 0) || !(g_area.w > 1 && g_area.h > 1)) return 1;
@@ -428,9 +441,12 @@ void rt_bgscroll_wide32(Cpu *c) {
             g_area.n++;
         }
         g_area.half = half / kx;
+        float seen = half * (1 - hidden), from = lo + seen, to = hi - seen;  // (the middle's way through the area)
+        float t = to - from > 1 ? fminf(fmaxf((mid + shift - from) / (to - from), 0), 1) : 0.5f;
+        float z = scenery_zoom(kx);  // (its first screen from z halves of a 16:9 one left of the start's middle, 1 at 21:9)
+        g_area.scene = (1 - 2 * t) * fmaxf(seen / half - z * z / kx, 0);
     }
-    bool moved = fabsf(shift / half - g_area.ndc) > 1e-6f;
-    g_area.mid = mid, g_area.shift = shift, g_area.hidden = hidden, g_area.ndc = half > 1 ? shift / half : 0;
+    g_area.mid = mid, g_area.shift = shift, g_area.hidden = hidden;
     g_area.frame = present_now();
     bool screen = widen_box(m, 0x28, 0x2c, 0x30, 0x34, kx, shift, hidden);
     widen_box(m, 0x38, 0x3c, 0x40, 0x44, kx, shift, hidden);
@@ -445,7 +461,6 @@ void rt_bgscroll_wide32(Cpu *c) {
     }
     for (int i = 0; i < N_BOX_X; i++) g_area.set[i] = *gw32(m + k_box_x[i]);
     g_area.mgr = m, g_area.w = gwf(m + 0x30) - gwf(m + 0x28), g_area.h = fabsf(gwf(m + 0x34) - gwf(m + 0x2c));
-    if (moved) projections_fit();
     static float logged, llo, lhi;
     if (screen && (logged != kx || llo != lo || lhi != hi)) {
         static int n;
@@ -548,10 +563,6 @@ static int projections_fit(void) {
 }
 static void projections_frame(void) {
     float shape = view_shape();
-    static bool live;
-    bool was = live;
-    live = area_live();
-    if (was && !live && g_area.ndc != 0) projections_fit();  // (the course is gone, its shift with it)
     if (shape == g_proj_shape || !g_nproj) return;
     int marked = projections_fit();
     LOG("[wide] the window's shape changed (%.3f -> %.3f): %d views fitted\n", g_proj_shape, shape, marked);
