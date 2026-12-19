@@ -41,6 +41,7 @@ void controls_bindings_draw(float scale);  // controls_ui.mm
 #include "../save_sync.h"
 #include "../glyphs.h"
 #include "../rt.h"
+#include "lang.h"
 
 }
 // (runtime/ui/achievements_ui.mm)
@@ -462,7 +463,7 @@ static void drain_events(ImGuiIO &io) {
 static void header(const char *t) {
     if (!PRIME_OPTIONS) { opt_section(t); return; }  // (the menu's look: a yellow heading, menu_look.h)
     ImGui::PushFont(g_font_big);
-    ImGui::TextColored(theme::heading, "%s", t);
+    tx::TextColored(theme::heading, "%s", t);
     ImGui::PopFont();
     ImGui::Separator();
     ImGui::Spacing();
@@ -470,7 +471,7 @@ static void header(const char *t) {
 
 static void hint(const char *t) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextDisabled("%s", t);
+    tx::TextDisabled("%s", t);
     ImGui::PopTextWrapPos();
 }
 
@@ -479,13 +480,13 @@ static void hint(const char *t) {
 static bool choice(const char *label, int *value, const char *const *names, int n, float reserve = 0) {
     ImGui::PushID(label);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    tx::TextUnformatted(label);
     ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.45f);
     bool changed = false;
     ImGui::SetNextItemWidth(reserve > 0 ? -reserve : -1);
     if (ImGui::BeginCombo("##c", names[*value])) {
         for (int i = 0; i < n; i++) {
-            if (ImGui::Selectable(names[i], i == *value)) { *value = i; changed = true; }
+            if (tx::Selectable(names[i], i == *value)) { *value = i; changed = true; }
             if (i == *value) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -1518,9 +1519,9 @@ static void wiimote_section(void) {
     bool on = g_settings.wiimote;
     if (ImGui::Checkbox("Use a Wii Remote", &on)) { g_settings.wiimote = on; settings_save(); }
     ImGui::SameLine(0, 30 * k);
-    if (!on) ImGui::TextDisabled("off");
-    else if (!w.connected) ImGui::TextColored(theme::text_dim, "Looking for one...");
-    else ImGui::TextColored(theme::accent, "%s: battery %.0f%%%s", w.name, w.battery, w.nunchuk ? ", Nunchuk" : ", no Nunchuk");
+    if (!on) tx::TextDisabled("off");
+    else if (!w.connected) tx::TextColored(theme::text_dim, "Looking for one...");
+    else tx::TextColored(theme::accent, "%s: battery %.0f%%%s", w.name, w.battery, w.nunchuk ? ", Nunchuk" : ", no Nunchuk");
     if (!on || !w.connected) {
         hint("Mayflash DolphinBar: set it to mode 4 (its mode button until light 4), plug it in, press its sync button "
              "and the remote's red sync button (under the battery cover). A remote paired with the PC's own Bluetooth "
@@ -1549,16 +1550,16 @@ static void wiimote_section(void) {
     ImGui::Dummy(ImVec2(bw, bh));
     ImGui::SameLine(0, 24 * k);
     ImGui::BeginGroup();
-    ImGui::TextUnformatted(w.pointer_valid ? "Sensor bar: seen" : "Sensor bar: not seen");
-    if (w.pointer_valid) ImGui::Text("Pointer: %+.2f, %+.2f", w.pointer[0], w.pointer[1]);
+    tx::TextUnformatted(w.pointer_valid ? "Sensor bar: seen" : "Sensor bar: not seen");
+    if (w.pointer_valid) tx::Text("Pointer: %+.2f, %+.2f", w.pointer[0], w.pointer[1]);
     static uint64_t calibrate_at;  // (a countdown: click, then point at the screen's middle)
     uint64_t now = SDL_GetTicks();
     if (calibrate_at && now >= calibrate_at) {
         calibrate_at = 0;
         if (wiimote_calibrate_middle()) settings_save();
     }
-    if (calibrate_at) ImGui::Text("Point at the middle of the screen... %llu", (unsigned long long)((calibrate_at - now) / 1000 + 1));
-    else if (ImGui::Button("Center the pointer")) calibrate_at = now + 3000;
+    if (calibrate_at) tx::Text("Point at the middle of the screen... %llu", (unsigned long long)((calibrate_at - now) / 1000 + 1));
+    else if (tx::Button("Center the pointer")) calibrate_at = now + 3000;
     float a = g_settings.wiimote_area;
     ImGui::SetNextItemWidth(220 * k);
     if (ImGui::SliderFloat("Pointer area", &a, 0.2f, 1.0f, "%.2f")) g_settings.wiimote_area = a;
@@ -1610,15 +1611,15 @@ static void sticks_section(void) {
         ImGui::Dummy(ImVec2(2 * r, 2 * r));
         ImGui::SameLine(0, 16 * k);
         ImGui::BeginGroup();
-        ImGui::TextUnformatted(names[i]);
+        tx::TextUnformatted(names[i]);
         float pct = roundf(dz * 100);
         char id[16];
         snprintf(id, sizeof id, "##dz%d", i);
         ImGui::SetNextItemWidth(220 * k);
         if (ImGui::SliderFloat(id, &pct, 0, DEADZONE_MAX * 100, "%.0f%%")) g_settings.deadzone[i] = roundf(pct) / 100;
         if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
-        if (have) ImGui::TextColored(theme::text_dim, "Stick at %.0f%%", fminf(m, 1) * 100);
-        else ImGui::TextColored(theme::text_dim, "No controller");
+        if (have) tx::TextColored(theme::text_dim, "Stick at %.0f%%", fminf(m, 1) * 100);
+        else tx::TextColored(theme::text_dim, "No controller");
         ImGui::EndGroup();
         ImGui::EndGroup();
     }
@@ -1626,7 +1627,7 @@ static void sticks_section(void) {
          "moves anyone or the camera. Past it the stick counts up from zero, so full tilt is still full. 5% to "
          "start with; raise it if the dot stays lit with the stick let go, lower it if small moves are lost.");
     {   // (runtime/hle/input.c straight_snap)
-        ImGui::TextUnformatted("Left stick straight ahead");
+        tx::TextUnformatted("Left stick straight ahead");
         float deg = (float)g_settings.straight_deg;
         ImGui::SetNextItemWidth(220 * k);
         if (ImGui::SliderFloat("##straight", &deg, 0, STRAIGHT_MAX, deg < 0.5f ? "Off" : "%.0f degrees"))
@@ -1697,10 +1698,10 @@ static void tab_report(bool in_game) {
         opt_text(label, buf, cap, "Not filled in", d.c_str());
     };
     text_row("Title", f.title, sizeof f.title, "The issue's title: a few words on what went wrong, e.g. \"Freeze when the "
-             "battle ring opens\". One problem per report, please.");
+             "pause menu opens\". One problem per report, please.");
     text_row("What happened", f.what, sizeof f.what, "What you saw or heard, and what you expected instead.");
-    text_row("Where and how", f.where, sizeof f.where, "Where, and how to make it happen: the area (the banner names it when you "
-             "enter) or the menu, battle, cutscene or start screen, and the moment. Does it happen every time? The steps to get there help a lot.");
+    text_row("Where and how", f.where, sizeof f.where, "Where, and how to make it happen: the course (the map names it) or the "
+             "menu, cutscene or start screen, and the moment. Does it happen every time? The steps to get there help a lot.");
     text_row("Your setup", f.setup, sizeof f.setup, "Filled in from what Reluxe knows: your controller, whether you "
              "started it from Steam, your display, the frame rate, HDR, the upscaler, mods and your graphics card. Add your "
              "CPU, the aspect ratio you play at, or anything else that may matter.");
@@ -1732,8 +1733,8 @@ static void tab_report(bool in_game) {
     }
 
     opt_section("Before you send it");
-    if (opt_check("My own copy of the game, v1.1.0", own_copy, "", "I set Reluxe up from my own copy of the game, with "
-                  "its version 1.1.0 update."))
+    if (opt_check("My own copy of the game", own_copy, "", "I set Reluxe up from my own copy of New Super Mario Bros. "
+                  "U Deluxe (version 1.0.0 or 1.0.2)."))
         own_copy = !own_copy;
     if (opt_check("The log is from the problem's session", log_ok, "", "The log chosen above is from the play session "
                   "where the problem happened, not from a later start of Reluxe."))
@@ -1826,12 +1827,12 @@ static void tab_report(bool in_game) {
     if (rs.state == REP_SENT) {
         ImGui::Dummy(ImVec2(0, 10 * scale));
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(theme::good, "Sent: issue #%d, with the log. Thank you!", rs.issue_number);
+        tx::TextColored(theme::good, "Sent: issue #%d, with the log. Thank you!", rs.issue_number);
         ImGui::PopTextWrapPos();
     } else if (rs.error[0]) {
         ImGui::Dummy(ImVec2(0, 10 * scale));
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(theme::bad, "%s", rs.error);
+        tx::TextColored(theme::bad, "%s", rs.error);
         ImGui::PopTextWrapPos();
     }
     opt_end();
@@ -2146,16 +2147,16 @@ static void tab_motion(bool in_game) {
             snprintf(s, sizeof s, "1.  In play, press %s (%s): the game's menu opens.", menu_b[fam], w.menu.c_str());
         else
             snprintf(s, sizeof s, "1.  In play, press %s: the game's menu opens.", menu_b[fam]);
-        ImGui::TextUnformatted(s);
+        tx::TextUnformatted(s);
         motion_pic_field(w, u, fam);
         snprintf(s, sizeof s, "2.  Press %s until the last page, the gear.", r_b[fam]);
-        ImGui::TextUnformatted(s);
+        tx::TextUnformatted(s);
         motion_pic_pages(w, u, fam);
         snprintf(s, sizeof s, "3.  Go down to %s.", w.motion.c_str());
-        ImGui::TextUnformatted(s);
+        tx::TextUnformatted(s);
         snprintf(s, sizeof s, "4.  Press left or right for %s or %s, then %s to close the menu.", w.on.c_str(),
                  w.off.c_str(), back_b[fam]);
-        ImGui::TextUnformatted(s);
+        tx::TextUnformatted(s);
         motion_pic_settings(w, u);
         ImGui::PopTextWrapPos();
     }
@@ -2173,7 +2174,8 @@ static void tab_controls_rows(void) {
         names[0] = autol;
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
         if (opt_choice("Language", &g_settings.language, names, N_LANGUAGES, 0,
-                       "The game's text language, as its own system setting. Applies when the game restarts: Quit -> "
+                       "The game's text language, as its own system setting. A Brazilian translation mod replaces Portuguese: pick "
+               "that one with it. Applies when the game restarts: Quit -> "
                        "Quit to Start Screen, then Play.", true))
             settings_save();
     }
@@ -2242,12 +2244,12 @@ static void tab_controls_rows(void) {
     {
         const char *acc = bind_key_label(g_bind_key[BIND_MENU_ACCEPT]), *back = bind_key_label(g_bind_key[BIND_MENU_BACK]);
         ImGui::PushStyleColor(ImGuiCol_Text, look::dim);
-        ImGui::TextUnformatted("Open / close Reluxe's menu in the game:  F1, both sticks pressed in, Back + Start (Start + Z on a "
+        tx::TextUnformatted("Open / close Reluxe's menu in the game:  F1, both sticks pressed in, Back + Start (Start + Z on a "
                                "GameCube controller), or the controller's Home button");
-        ImGui::Text("Switch tabs:  L / R  (Q / E)        Accept:  A  (%s)        Back:  B  (%s)", acc, back);
-        ImGui::Text("In the game's menus:  %s confirms, %s goes back, Q / E switch pages, Delete is -", acc, back);
-        ImGui::TextUnformatted("The mouse:  point at an item and click it (the title screen, save slots, difficulty and settings)");
-        ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
+        tx::Text("Switch tabs:  L / R  (Q / E)        Accept:  A  (%s)        Back:  B  (%s)", acc, back);
+        tx::Text("In the game's menus:  %s confirms, %s goes back, Q / E switch pages, Delete is -", acc, back);
+        tx::TextUnformatted("The mouse:  point at an item and click it (the title screen, save slots, difficulty and settings)");
+        tx::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
         ImGui::PopStyleColor();
     }
     opt_end();
@@ -2265,7 +2267,8 @@ static void tab_about(void) {
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_names[i];
         if (choice("Language", &g_settings.language, names, N_LANGUAGES)) settings_save();
     }
-    hint("The game's text language, as its own system setting. Applies when the game restarts: Quit -> Quit to "
+    hint("The game's text language, as its own system setting. A Brazilian translation mod replaces Portuguese: pick "
+               "that one with it. Applies when the game restarts: Quit -> Quit to "
          "Start Screen, then Play.");
     ImGui::Spacing();
     if (PRIME_OPTIONS) {  // (Prime's mouse aim and keyboard-only layout: runtime/hle/game.c)
@@ -2288,9 +2291,9 @@ static void tab_about(void) {
             if (g_settings.keyboard_only) {
                 bind_key_combo_name(BIND_ZR, shoot, sizeof shoot);
                 bind_key_combo_name(BIND_ZL, lock, sizeof lock);
-                ImGui::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
+                tx::TextColored(theme::heading, "On now: %s shoots, %s locks on.", shoot, lock);
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Turning keys ease in");
+                tx::TextUnformatted("Turning keys ease in");
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(-1);
                 float ease = g_settings.key_turn_ease;
@@ -2309,7 +2312,7 @@ static void tab_about(void) {
             bool inv = g_settings.mouse_invert;
             if (ImGui::Checkbox("Invert vertical", &inv)) { g_settings.mouse_invert = inv; settings_save(); }
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Sensitivity");
+            tx::TextUnformatted("Sensitivity");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
             float sens = g_settings.mouse_sens;
@@ -2377,15 +2380,15 @@ static void tab_about(void) {
     controls_bindings_draw(ImGui::GetFontSize() / 34);
     ImGui::Spacing();
     header("Menu");
-    ImGui::TextUnformatted("Open / close this menu:  F1, both sticks pressed in, Back + Start (Start + Z on a GameCube "
+    tx::TextUnformatted("Open / close this menu:  F1, both sticks pressed in, Back + Start (Start + Z on a GameCube "
                            "controller), or the controller's Home button");
     {   // (the keyboard's menu keys as bound: Controls, Menus: accept / back)
         const char *acc = bind_key_label(g_bind_key[BIND_MENU_ACCEPT]), *back = bind_key_label(g_bind_key[BIND_MENU_BACK]);
-        ImGui::Text("Switch tabs:  L / R  (Q / E)        Accept:  A  (%s)        Back:  B  (%s)", acc, back);
-        ImGui::Text("In the game's menus:  %s confirms, %s goes back, Q / E switch pages, Delete is -", acc, back);
+        tx::Text("Switch tabs:  L / R  (Q / E)        Accept:  A  (%s)        Back:  B  (%s)", acc, back);
+        tx::Text("In the game's menus:  %s confirms, %s goes back, Q / E switch pages, Delete is -", acc, back);
     }
-    ImGui::TextUnformatted("The mouse:  point at an item and click it (the title screen, save slots, difficulty and settings)");
-    ImGui::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
+    tx::TextUnformatted("The mouse:  point at an item and click it (the title screen, save slots, difficulty and settings)");
+    tx::TextUnformatted("Fullscreen:  F11 / Alt+Enter");
 }
 
 // Reboot (runtime/main.c): the game is gone - menu and name dialog close; the ImGui context stays.
@@ -2406,7 +2409,7 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
     ImGui::Begin("##kbd", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                     ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PushFont(g_font_big);
-    ImGui::TextColored(theme::heading, "Enter your name");
+    tx::TextColored(theme::heading, "Enter your name");
     ImGui::PopFont();
     static bool was_open, was_pad;
     bool pad = g_last_pad.load(), appearing = !was_open || pad != was_pad;  // (switching device: focus the new one)
@@ -2420,7 +2423,7 @@ static void keyboard_draw(ImGuiIO &io, float scale) {
                          [](ImGuiInputTextCallbackData *d) -> int { return d->EventChar < 0x20 ? 1 : 0; });
         ImGui::PopFont();
         if ((int)strlen(g_kbd_text) > g_kbd_max) g_kbd_text[g_kbd_max] = 0;
-        ImGui::TextDisabled("Enter  confirm      Esc  cancel      (%d / %d)", (int)strlen(g_kbd_text), g_kbd_max);
+        tx::TextDisabled("Enter  confirm      Esc  cancel      (%d / %d)", (int)strlen(g_kbd_text), g_kbd_max);
     } else {  // controller: on-screen keyboard (osk.mm, shared with our menus' text fields)
         int r = osk_keys(g_kbd_text, sizeof g_kbd_text, g_kbd_max, appearing, scale, g_font_big);
         if (r) g_kbd = r > 0 ? 2 : 3;  // (Start / + confirms in menu_handle_event too)
@@ -2703,7 +2706,7 @@ static void toad_swap_button(ImGuiIO &io, float scale, int card) {
         snprintf(key, sizeof key, "%s", fam == 2 ? "Triangle" : bind_pad_label(bind_pad_host(BIND_Y), fam));
     }
     bool yellow = card == 2;  // (Blue Toad's card: the button picks Yellow Toad)
-    const char *label = yellow ? "Yellow Toad" : "Blue Toad";
+    const char *label = tr(yellow ? "Yellow Toad" : "Blue Toad");
     ImU32 rim_col = yellow ? IM_COL32(246, 190, 0, 255) : IM_COL32(16, 96, 214, 255);  // (the other Toad's color)
     ImU32 text_col = yellow ? IM_COL32(176, 112, 0, 255) : IM_COL32(16, 80, 190, 255);
     float h = io.DisplaySize.y * 0.072f, r = h * 0.5f, pad = h * 0.32f;
@@ -2872,14 +2875,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::SetNextWindowBgAlpha(0.5f);
         ImGui::Begin("##fps", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
-        ImGui::Text("%.0f fps", io.Framerate);
+        tx::Text("%.0f fps", io.Framerate);
 #ifndef __APPLE__
         float ms[3];  // (game update / render thread / GPU per frame: runtime/nvn/vulkan/exec.c vk_pace_frame)
         renderer_frame_times(ms);
         if (ms[1] >= 0) {
             ImGui::SetWindowFontScale(0.6f);
-            ImGui::TextDisabled("game %.1f  render %.1f", ms[0], ms[1]);
-            if (ms[2] >= 0) ImGui::TextDisabled("GPU %.1f ms", ms[2]);
+            tx::TextDisabled("game %.1f  render %.1f", ms[0], ms[1]);
+            if (ms[2] >= 0) tx::TextDisabled("GPU %.1f ms", ms[2]);
             ImGui::SetWindowFontScale(1.0f);
         }
 #endif
@@ -2889,7 +2892,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             int ping = 0;
             for (int i = 0; i < v.players; i++) if (i != v.me && v.p[i].ping > ping) ping = v.p[i].ping;
             ImGui::SetWindowFontScale(0.6f);
-            ImGui::TextDisabled("online: ping %d ms, delay %d", ping, v.delay);
+            tx::TextDisabled("online: ping %d ms, delay %d", ping, v.delay);
             ImGui::SetWindowFontScale(1.0f);
         }
         ImGui::End();

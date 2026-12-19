@@ -13,6 +13,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "lang.h"
 
 namespace look {
 // The game's greens, as it draws them (its course card before a course, measured in a test's shot): the pill-shaped
@@ -50,18 +51,24 @@ inline ImFont *font_for(float px) {
     if (!f_small) return ImGui::GetFont();
     return f_big && px > f_small->FontSize * 1.15f ? f_big : f_small;
 }
-inline ImVec2 measure(float px, const char *t, float wrap = 0) {
+inline ImVec2 measure(float px, const char *t, float wrap = 0) {  // (in the menus' language: lang.h)
+    t = tr(t);
     ImFont *f = font_for(px);
     return f->CalcTextSizeA(px, FLT_MAX, wrap, t);
 }
 inline void draw_text(ImDrawList *dl, float px, ImVec2 p, ImU32 col, const char *t, float wrap = 0) {
+    t = tr(t);
     dl->AddText(font_for(px), px, ImVec2(floorf(p.x), floorf(p.y)), col, t, NULL, wrap);
 }
 // t cut to w with "..." at its end
-inline std::string fit(float px, const std::string &t, float w) {
-    if (measure(px, t.c_str()).x <= w) return t;
-    std::string s = t;
-    while (!s.empty() && measure(px, (s + "...").c_str()).x > w) s.pop_back();
+inline std::string fit(float px, const std::string &in, float w) {
+    std::string s = tr(in.c_str());
+    auto wide = [&](const std::string &t) { return font_for(px)->CalcTextSizeA(px, FLT_MAX, 0, t.c_str()).x > w; };
+    if (!wide(s)) return s;
+    while (!s.empty() && wide(s + "...")) {
+        while (s.size() > 1 && (s.back() & 0xC0) == 0x80) s.pop_back();  // (a whole letter, accents too)
+        s.pop_back();
+    }
     return s + "...";
 }
 // how far a quick ease goes this frame (about 90% of the way in a tenth of a second)

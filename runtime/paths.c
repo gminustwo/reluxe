@@ -63,7 +63,7 @@ static void mkdirs(const char *path) {
 
 static bool writable(const char *dir) {
     char t[1100];
-    snprintf(t, sizeof t, "%s" SEP ".write_test", dir);
+    snprintf(t, sizeof t, "%s" SEP ".write_test%d", dir, (int)getpid());  // (its own: two started at once)
     FILE *f = fopen(t, "wb");
     if (!f) return false;
     fclose(f);

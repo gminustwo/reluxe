@@ -120,6 +120,7 @@ static int res_snap(int lines) {
 // console only ever reports one of the game's own languages (GetDesiredLanguage chooses among them).
 const char *const g_language_codes[N_LANGUAGES] = {"auto", "ja", "en-US", "es", "fr", "de", "it", "nl", "pt", "ru",
                                                    "ko", "zh-CN", "zh-Hant"};
+const char *const g_menu_lang_codes[N_MENU_LANG] = {"auto", "en", "pt-BR"};
 const char *const g_language_names[N_LANGUAGES] = {"Auto", "Japanese", "English", "Spanish", "French", "German",
                                                    "Italian", "Dutch", "Portuguese", "Russian", "Korean",
                                                    "Chinese (Simplified)", "Chinese (Traditional)"};
@@ -391,6 +392,11 @@ void settings_load(void) {
         else if (!strcmp(key, "suit_helmet")) g_settings.suit_helmet = suit_color_index(val, SUIT_COLOR_BLUE);
         else if (!strcmp(key, "suit_armor")) g_settings.suit_armor = suit_color_index(val, SUIT_COLOR_RED);
         else if (!strcmp(key, "suit_body")) g_settings.suit_body = suit_color_index(val, SUIT_COLOR_WHITE);
+        else if (!strcmp(key, "menu_language")) {
+            g_settings.menu_language = MENU_LANG_AUTO;
+            for (int i = 0; i < N_MENU_LANG; i++)
+                if (!strcmp(val, g_menu_lang_codes[i])) g_settings.menu_language = i;
+        }
         else if (!strcmp(key, "language")) {  // ("auto" or one of the game's codes; anything else: auto)
             g_settings.language = LANG_AUTO;
             if (!strcmp(val, "zh-TW")) strcpy(val, "zh-Hant");  // (an older version's Traditional Chinese)
@@ -546,6 +552,8 @@ static void write_settings(void *o) {
                                                          ? g_settings.button_icons : ICONS_AUTO]);
     put(o, "gamecube_layout = %s\n", g_settings.gamecube == GC_LAYOUT_OFF ? "off" : g_settings.gamecube == GC_LAYOUT_ON ? "on" : "auto");
     if (g_settings.gc_prev_scheme >= 0) put(o, "gamecube_prev_scheme = %d\n", g_settings.gc_prev_scheme);
+    put(o, "menu_language = %s\n", g_menu_lang_codes[g_settings.menu_language > 0 && g_settings.menu_language < N_MENU_LANG
+                                                      ? g_settings.menu_language : MENU_LANG_AUTO]);
     put(o, "language = %s\n", g_language_codes[g_settings.language > LANG_AUTO && g_settings.language < N_LANGUAGES
                                                      ? g_settings.language : LANG_AUTO]);
     {

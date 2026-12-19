@@ -72,7 +72,10 @@ enum { SUIT_COLOR_RED = 0, SUIT_COLOR_BLUE = 10, SUIT_COLOR_WHITE = 15 };
 // System language served to the game (runtime/services/am.c GetDesiredLanguage, services/hid_set.c GetLanguageCode):
 // the game picks its text language from it, as it would from the Switch's own system setting. LANG_AUTO follows the
 // host locale ($LC_ALL / $LC_MESSAGES / $LANG); the rest are the codes of the languages the game has text for.
-enum { LANG_AUTO = 0, N_LANGUAGES = 13 };  // (an ini's language not among them is Auto; the ini keeps the code)
+enum { LANG_AUTO = 0, N_LANGUAGES = 13 };  // (Portuguese, "pt", is 8: lang.mm)
+enum { MENU_LANG_AUTO, MENU_LANG_EN, MENU_LANG_PT_BR, N_MENU_LANG };  // Reluxe's own menus (runtime/ui/lang.mm)
+extern const char *const g_menu_lang_codes[N_MENU_LANG];  // in the ini: "auto", "en", "pt-BR"
+//  // (an ini's language not among them is Auto; the ini keeps the code)
 extern const char *const g_language_codes[N_LANGUAGES];  // what the game is told: "ja", "en-US", "es", ...
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
@@ -195,6 +198,7 @@ typedef struct {
                                       // and right / up and down (issue #112): runtime/hle/input.c fill_state
     bool steam_controller_direct;  // (settings file only) SDL's own Steam Controller driver, for its gyro without
                                    // Steam Input (the window code sets SDL_HINT_JOYSTICK_HIDAPI_STEAM)
+    int menu_language;   // MENU_LANG_*: Reluxe's own menus
     int language;        // LANG_AUTO or an index into g_language_codes: the game's text language
     int face_buttons;    // FACE_*: what A / B / X / Y are in menus and in play (set through bind_set_face_buttons: it
                          // swaps the bindings going to or from Xbox)
