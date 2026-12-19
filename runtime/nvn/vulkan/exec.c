@@ -7107,8 +7107,9 @@ static void draw_(CmdRec *r, bool indexed) {
             Prog *p2 = get_program(st.program, &vk2, &fkey, cls0);
             if (p2 && atomic_load(&p2->state) == 1) {
                 pr = p2, wide_vs = true, what = "past the screen's sides, drawn to the window's";
-                float side = (float)pw_ / bw_;  // (the window's side, in halves of the screen's width)
-                if ((hi - lo > 1.9f || g_pane_free) && ((g_pane_out > 0 && hi < side) || (g_pane_out < 0 && lo > -side))) wide_more = g_pane_out;
+                // (the window's side, in halves of the screen's width; a little past it: the pictures in between)
+                float side = (float)pw_ / bw_;
+                if ((hi - lo > 1.9f || g_pane_free) && ((g_pane_out > 0 && hi < side + 0.2f) || (g_pane_out < 0 && lo > -side - 0.2f))) wide_more = g_pane_out;
             }
         }
         if (g_debug_frame && what) LOG("[draw]   wide: %s\n", what);
@@ -7719,6 +7720,19 @@ static void draw_(CmdRec *r, bool indexed) {
         pass_size(&tw_, &th_);
         float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx, step = (g_pane_hi[0] - g_pane_lo[0]) * 0.5f;
         float at = wide_more > 0 ? g_pane_hi[0] : g_pane_lo[0], end = tw_ / vw + 0.01f;
+        // (from where it ended in the last frame when that's nearer: the pictures in between (frames.c) have it on its
+        // way from there - a line of the course showed, flickering, above 60 fps. The n-th such piece of each frame.)
+        static struct { uint64_t frame; int n; float now[16], was[16]; } ends;
+        uint64_t frame = renderer_present_count();
+        if (ends.frame != frame) {
+            for (int i = 0; i < 16; i++) ends.was[i] = ends.frame + 1 == frame && i < ends.n ? ends.now[i] : 1e9f;
+            ends.frame = frame, ends.n = 0;
+        }
+        if (ends.n < 16) {
+            float was = ends.was[ends.n];
+            ends.now[ends.n++] = at;
+            if (fabsf(was - at) < 0.5f && wide_more * was < wide_more * at) at = was;
+        }
         VkRect2D sc = scissor_rect();
         for (int k = 1; k <= 4 && wide_more * at < end; k++, at += wide_more * step) {
             float trs0[4] = {vw / (float)tw_, 1, (2 * vx + vw) / (float)tw_ - 1 + wide_more * k * step * vw / (float)tw_, 0};
