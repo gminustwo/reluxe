@@ -52,7 +52,8 @@ typedef struct {        // nn::hid::SixAxisSensorState
 _Static_assert(sizeof(SixAxisState) == 0x60, "nn::hid::SixAxisSensorState is 0x60 bytes");
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+#define RING 32  // (the game asks for the newest 16)
+typedef struct {
     SDL_Gamepad *pad;     // (the main thread's; NULL: none with a gyro)
     bool have_accel;
     float accel[3];       // G, Switch frame
@@ -68,7 +69,14 @@ static struct {
     float g_mean[3];      // rad / s, the raw gyro over the last quarter second
     float g_jitter;       // rad / s, how far it strays from that, smoothed
     bool test;            // LARECOMP_GYRO_TEST drives it
-} m = {.R = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    SixAxisState ring[RING];  // the samples GetSixAxisSensorStates gives, one each 5 ms as a Switch controller's
+    int64_t ring_n;       // how many there have been: the newest is ring[(ring_n - 1) % RING]
+    float ring_t;         // s since it
+} Motion;
+#define IDENTITY {1, 0, 0, 0, 1, 0, 0, 0, 1}
+// Players 1 to 4 (runtime/hle/pads.c): each one's controller moves only their own character
+static Motion g_m[4] = {{.R = IDENTITY}, {.R = IDENTITY}, {.R = IDENTITY}, {.R = IDENTITY}};
+#define m (g_m[0])  // (player 1's, in what only player 1 has: the controller read directly, the Wii Remote, the tests)
 
 static void mat_mul3(const float *a, const float *b, float *out) {
     float r[9];
@@ -88,14 +96,37 @@ static void orthonormalize(float *R) {  // (rows; Gram-Schmidt, z = x cross y)
     z[0] = x[1] * y[2] - x[2] * y[1], z[1] = x[2] * y[0] - x[0] * y[2], z[2] = x[0] * y[1] - x[1] * y[0];
 }
 
+// The history the game reads (GetSixAxisSensorStates): a Switch controller's samples come each 5 ms, and the game takes
+// as many as are new since its last step. Ours come at the controller's own rate (a DualSense 250 or more a second, a
+// Joy-Con three each 15 ms): the newest is noted each 5 ms of them. Under g_lock.
+static void ring_add(Motion *q, float dt) {
+    q->ring_t += dt;
+    for (int k = 0; q->ring_t >= 0.005f && k < 16; k++) {
+        q->ring_t -= 0.005f;
+        SixAxisState *s = &q->ring[q->ring_n % RING];
+        memset(s, 0, sizeof *s);
+        s->delta_time = 5000000;
+        s->sampling = ++q->ring_n;
+        for (int i = 0; i < 3; i++) s->accel[i] = q->have_accel ? q->accel[i] : -q->R[6 + i];
+        for (int i = 0; i < 3; i++) s->gyro[i] = q->w[i] / (2 * (float)M_PI);
+        memcpy(s->angle, q->angle, sizeof s->angle);
+        for (int r = 0; r < 3; r++)  // rows: the controller's axes in the world = R's columns
+            for (int c = 0; c < 3; c++) s->dir[3 * r + c] = q->R[3 * c + r];
+        // (exactly level and unturned, as before the first turn, is what the game takes for no motion at all)
+        if (s->dir[0] == 1 && s->dir[4] == 1 && s->dir[8] == 1) s->dir[0] = 0.999999f;
+        s->attributes = 1;
+    }
+    if (q->ring_t >= 0.005f) q->ring_t = 0;
+}
+
 // One gyro sample: w (rad / s, Switch frame, bias removed) for dt seconds. Under g_lock.
-static void integrate(const float *w_in, float dt) {
+static void integrate(Motion *q, const float *w_in, float dt) {
     float w[3] = {w_in[0], w_in[1], w_in[2]};
-    float an = sqrtf(m.accel[0] * m.accel[0] + m.accel[1] * m.accel[1] + m.accel[2] * m.accel[2]);
-    if (m.have_accel && an > 0.8f && an < 1.2f) {
+    float an = sqrtf(q->accel[0] * q->accel[0] + q->accel[1] * q->accel[1] + q->accel[2] * q->accel[2]);
+    if (q->have_accel && an > 0.8f && an < 1.2f) {
         // tilt: measured up (against gravity) x estimated up, both in the controller's frame (R's third row is the
         // world's up seen from the controller); a small turn toward it
-        float a[3] = {-m.accel[0] / an, -m.accel[1] / an, -m.accel[2] / an}, *v = m.R + 6;
+        float a[3] = {-q->accel[0] / an, -q->accel[1] / an, -q->accel[2] / an}, *v = q->R + 6;
         const float kp = 0.5f;
         w[0] += kp * (a[1] * v[2] - a[2] * v[1]);
         w[1] += kp * (a[2] * v[0] - a[0] * v[2]);
@@ -107,34 +138,36 @@ static void integrate(const float *w_in, float dt) {
         float Q[9] = {1 - c * (k[1] * k[1] + k[2] * k[2]), -s * k[2] + c * k[0] * k[1], s * k[1] + c * k[0] * k[2],
                       s * k[2] + c * k[0] * k[1], 1 - c * (k[0] * k[0] + k[2] * k[2]), -s * k[0] + c * k[1] * k[2],
                       -s * k[1] + c * k[0] * k[2], s * k[0] + c * k[1] * k[2], 1 - c * (k[0] * k[0] + k[1] * k[1])};
-        mat_mul3(m.R, Q, m.R);
-        orthonormalize(m.R);
+        mat_mul3(q->R, Q, q->R);
+        orthonormalize(q->R);
     }
-    for (int i = 0; i < 3; i++) m.angle[i] += w_in[i] * dt / (2 * (float)M_PI);
-    memcpy(m.w, w_in, sizeof m.w);
-    m.sampling++;
-    m.dt_ns = (int64_t)(dt * 1e9f);
-    m.host_ns = SDL_GetTicksNS();
+    for (int i = 0; i < 3; i++) q->angle[i] += w_in[i] * dt / (2 * (float)M_PI);
+    memcpy(q->w, w_in, sizeof q->w);
+    q->sampling++;
+    q->dt_ns = (int64_t)(dt * 1e9f);
+    q->host_ns = SDL_GetTicksNS();
+    ring_add(q, dt);
 }
 
 static bool g_sdl_test;  // LARECOMP_GYRO_SDL_TEST drives sensor_sample
 
 // One sample in SDL's frame and units (rad / s, m / s^2); direct: from a controller read directly (direct_thread),
 // taken only while the controller in use has no gyro of its own
-static void sensor_sample(int sensor, const float *d, uint64_t ts, bool direct) {
+static void sensor_sample(int player, int sensor, const float *d, uint64_t ts, bool direct) {
+    Motion *q = &g_m[player];
     pthread_mutex_lock(&g_lock);
-    if (direct && (m.pad || m.test || g_sdl_test)) { pthread_mutex_unlock(&g_lock); return; }
+    if (direct && (q->pad || q->test || g_sdl_test)) { pthread_mutex_unlock(&g_lock); return; }
     if (sensor == SDL_SENSOR_ACCEL) {
         const float g = SDL_STANDARD_GRAVITY;
         float a[3] = {-d[0] / g, d[2] / g, -d[1] / g}, j = 0;
-        for (int i = 0; i < 3; i++) j = fmaxf(j, fabsf(a[i] - m.accel[i]));
-        m.accel_jitter = m.have_accel ? m.accel_jitter + (j - m.accel_jitter) * 0.05f : 1;  // (sample to sample, smoothed)
-        memcpy(m.accel, a, sizeof a);
-        m.have_accel = true;
-    } else if (sensor == SDL_SENSOR_GYRO && !m.test) {
+        for (int i = 0; i < 3; i++) j = fmaxf(j, fabsf(a[i] - q->accel[i]));
+        q->accel_jitter = q->have_accel ? q->accel_jitter + (j - q->accel_jitter) * 0.05f : 1;  // (sample to sample, smoothed)
+        memcpy(q->accel, a, sizeof a);
+        q->have_accel = true;
+    } else if (sensor == SDL_SENSOR_GYRO && !q->test) {
         float raw[3] = {d[0], -d[2], d[1]};
-        float dt = m.last_ns && ts > m.last_ns ? (float)((ts - m.last_ns) * 1e-9) : 0;
-        m.last_ns = ts;
+        float dt = q->last_ns && ts > q->last_ns ? (float)((ts - q->last_ns) * 1e-9) : 0;
+        q->last_ns = ts;
         if (dt > 0.1f) dt = 0;  // (a pause: no jump)
         // still = lying on something, not held: the gyro's reading steady (within ~0.3 deg/s of its quarter-second
         // mean - a hand always trembles more), that mean small (a bias, not a turn) and the accelerometer steady at
@@ -145,16 +178,16 @@ static void sensor_sample(int sensor, const float *d, uint64_t ts, bool direct) 
         // lying still).
         float k = fminf(1, dt / 0.25f), dev = 0, mean = 0;
         for (int i = 0; i < 3; i++) {
-            m.g_mean[i] += (raw[i] - m.g_mean[i]) * k;
-            dev = fmaxf(dev, fabsf(raw[i] - m.g_mean[i]));
-            mean = fmaxf(mean, fabsf(m.g_mean[i]));
+            q->g_mean[i] += (raw[i] - q->g_mean[i]) * k;
+            dev = fmaxf(dev, fabsf(raw[i] - q->g_mean[i]));
+            mean = fmaxf(mean, fabsf(q->g_mean[i]));
         }
-        m.g_jitter += (dev - m.g_jitter) * k;
-        float an = sqrtf(m.accel[0] * m.accel[0] + m.accel[1] * m.accel[1] + m.accel[2] * m.accel[2]);
-        bool steady = !m.have_accel || (fabsf(an - 1) < 0.1f && m.accel_jitter < 0.02f);
-        if (m.g_jitter < 0.006f && mean < 0.1f && steady) m.still_s += dt;
-        else m.still_s = 0;
-        {   // The log (issue #111: a Steam Deck's Pointer calibration "failed", and the log couldn't say whether motion
+        q->g_jitter += (dev - q->g_jitter) * k;
+        float an = sqrtf(q->accel[0] * q->accel[0] + q->accel[1] * q->accel[1] + q->accel[2] * q->accel[2]);
+        bool steady = !q->have_accel || (fabsf(an - 1) < 0.1f && q->accel_jitter < 0.02f);
+        if (q->g_jitter < 0.006f && mean < 0.1f && steady) q->still_s += dt;
+        else q->still_s = 0;
+        if (!player) {   // The log (issue #111: a Steam Deck's Pointer calibration "failed", and the log couldn't say whether motion
             // came or the controller ever counted as put down): the first sample, each change of "at rest" with the
             // figures it's judged by, and those figures once if 10 s of motion never came to rest.
             static double seen_s;
@@ -162,57 +195,63 @@ static void sensor_sample(int sensor, const float *d, uint64_t ts, bool direct) 
             static int n_rest;
             if (seen_s == 0) LOG("[gyro] motion arriving (%s)\n", direct ? "read directly" : "from the controller in use");
             seen_s += dt > 0 ? dt : 1e-9;
-            bool rest = m.still_s > 1.5f;
+            bool rest = q->still_s > 1.5f;
             if (rest != was_rest && n_rest < 40) {
                 n_rest++;
                 LOG("[gyro] %s: accelerometer %.3f G (within 0.1 of 1), its change %.4f G (under 0.02), gyro spread %.4f "
                     "rad/s (under 0.006), its mean %.4f rad/s (under 0.1)%s\n", rest ? "at rest" : "moving", an,
-                    m.accel_jitter, m.g_jitter, mean, n_rest == 40 ? "; no more of these" : "");
+                    q->accel_jitter, q->g_jitter, mean, n_rest == 40 ? "; no more of these" : "");
             }
             was_rest = rest, ever_rest |= rest;
             if (!ever_rest && !told_never && seen_s > 10) {
                 told_never = true;
                 LOG("[gyro] not at rest in 10 s of motion: accelerometer %.3f G (within 0.1 of 1), its change %.4f G "
                     "(under 0.02), gyro spread %.4f rad/s (under 0.006), its mean %.4f rad/s (under 0.1)\n", an,
-                    m.accel_jitter, m.g_jitter, mean);
+                    q->accel_jitter, q->g_jitter, mean);
             }
         }
-        if (m.still_s > 1.0f)
-            for (int i = 0; i < 3; i++) m.bias[i] += (m.g_mean[i] - m.bias[i]) * fminf(1, dt * 0.5f);
-        float w[3] = {raw[0] - m.bias[0], raw[1] - m.bias[1], raw[2] - m.bias[2]};
-        if (dt > 0) integrate(w, dt);
+        if (q->still_s > 1.0f)
+            for (int i = 0; i < 3; i++) q->bias[i] += (q->g_mean[i] - q->bias[i]) * fminf(1, dt * 0.5f);
+        float w[3] = {raw[0] - q->bias[0], raw[1] - q->bias[1], raw[2] - q->bias[2]};
+        if (dt > 0) integrate(q, w, dt);
         static int nlog = -1;
         if (nlog < 0) nlog = getenv("LARECOMP_LOG_GYRO") ? 0 : 1 << 30;
-        if (nlog < 1 << 30 && m.sampling % 240 == 0)
+        if (nlog < 1 << 30 && !player && q->sampling % 240 == 0)
             LOG("[gyro] w %.3f %.3f %.3f rad/s bias %.4f %.4f %.4f accel %.2f %.2f %.2f jitter %.3f G %.4f rad/s still "
-                "%.1f s fwd %.2f %.2f %.2f\n", w[0], w[1], w[2], m.bias[0], m.bias[1], m.bias[2], m.accel[0], m.accel[1],
-                m.accel[2], m.accel_jitter, m.g_jitter, m.still_s, m.R[1], m.R[4], m.R[7]);
+                "%.1f s fwd %.2f %.2f %.2f\n", w[0], w[1], w[2], q->bias[0], q->bias[1], q->bias[2], q->accel[0], q->accel[1],
+                q->accel[2], q->accel_jitter, q->g_jitter, q->still_s, q->R[1], q->R[4], q->R[7]);
     }
     pthread_mutex_unlock(&g_lock);
 }
 
 static void direct_want(SDL_Gamepad *pad, bool own_gyro);
 
-// From runtime/hle/input.c (main thread): the controller it opened / closed, and every event
-void motion_pad(SDL_Gamepad *pad) {
+// A player's controller opened or closed (main thread): player 1's from runtime/hle/input.c, 2 to 4's from pads.c
+void motion_player(int player, SDL_Gamepad *pad) {
     bool gyro = pad && SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO), accel = pad && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL);
     if (pad) LOG("[input] %s: gyro %s, accelerometer %s\n", SDL_GetGamepadName(pad), gyro ? "yes" : "no", accel ? "yes" : "no");
     if (gyro) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
     if (accel) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+    Motion *q = &g_m[player];
     pthread_mutex_lock(&g_lock);
-    m.pad = gyro ? pad : NULL;
-    m.have_accel = false;
-    m.last_ns = 0;
-    m.still_s = 0;
-    m.accel_jitter = m.g_jitter = 1;
-    memset(m.bias, 0, sizeof m.bias);
+    q->pad = gyro ? pad : NULL;
+    q->have_accel = false;
+    q->last_ns = 0;
+    q->still_s = 0;
+    q->accel_jitter = q->g_jitter = 1;
+    memset(q->bias, 0, sizeof q->bias);
     pthread_mutex_unlock(&g_lock);
-    direct_want(pad, gyro);
+    if (!player) direct_want(pad, gyro);
 }
+void motion_pad(SDL_Gamepad *pad) { motion_player(0, pad); }
 
 void motion_event(const SDL_Event *e) {
-    if (e->type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE && m.pad && e->gsensor.which == SDL_GetGamepadID(m.pad))
-        sensor_sample(e->gsensor.sensor, e->gsensor.data, e->gsensor.sensor_timestamp, false);
+    if (e->type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE) return;
+    for (int p = 0; p < 4; p++)
+        if (g_m[p].pad && e->gsensor.which == SDL_GetGamepadID(g_m[p].pad)) {
+            sensor_sample(p, e->gsensor.sensor, e->gsensor.data, e->gsensor.sensor_timestamp, false);
+            return;
+        }
 }
 
 // ---- A controller's own gyro beside Steam Input (GitHub issue #73, after the Metroid Prime 2 port's way; any controller)
@@ -280,8 +319,8 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static void direct_step(DirectDev *d, uint64_t ns) { d->ts += ns >= 100000 && ns <= 100000000 ? ns : 4000000; }
 
 static void direct_feed(DirectDev *d, const float *a, const float *g) {  // (SDL's frame and units)
-    sensor_sample(SDL_SENSOR_ACCEL, a, d->ts, true);
-    sensor_sample(SDL_SENSOR_GYRO, g, d->ts, true);
+    sensor_sample(0, SDL_SENSOR_ACCEL, a, d->ts, true);
+    sensor_sample(0, SDL_SENSOR_GYRO, g, d->ts, true);
     g_direct_live_ns = SDL_GetTicksNS();
     if (d->told_empty) LOG("[gyro] %s: its motion is coming now\n", k_direct[d->idx].name), d->told_empty = false;
     d->empty = 0;
@@ -665,11 +704,24 @@ static void *burst_thread(void *arg) {
                 g[i] = atomic_load(&g_burst.w[i]) + g_burst.bias[i] + r;
                 a[i] += r * 0.5f;
             }
-            sensor_sample(SDL_SENSOR_ACCEL, a, ts, false);
-            sensor_sample(SDL_SENSOR_GYRO, g, ts, false);
+            sensor_sample(0, SDL_SENSOR_ACCEL, a, ts, false);
+            sensor_sample(0, SDL_SENSOR_GYRO, g, ts, false);
         }
     }
     return NULL;
+}
+
+// LARECOMP_SHAKE_TEST="frame:frames[:player],...": a controller shaken up and down for that long (6 times a second,
+// 3 G), through the path a real one takes; held level and still otherwise. player: 1 (as always) to 4.
+static float shake_test(uint64_t frame, int player, double t) {
+    const char *spec = getenv("LARECOMP_SHAKE_TEST");
+    for (const char *s = spec; s && *s; s = strchr(s, ',') ? strchr(s, ',') + 1 : NULL) {
+        unsigned long start = 0, len = 0;
+        int who = 1;
+        if (sscanf(s, "%lu:%lu:%d", &start, &len, &who) >= 2 && who == player + 1 && frame >= start && frame < start + len)
+            return 3 * SDL_STANDARD_GRAVITY * (float)sin(t * 2 * M_PI * 6);
+    }
+    return 0;
 }
 
 static void sdl_test_frame(uint64_t frame, const char *spec) {
@@ -717,14 +769,23 @@ static void sdl_test_frame(uint64_t frame, const char *spec) {
             g[i] = w[i] + bias[i] + r;
             a[i] += r * 0.5f;  // (a shaking hand shakes the accelerometer too: m/s^2)
         }
-        sensor_sample(SDL_SENSOR_ACCEL, a, ts, false);
-        sensor_sample(SDL_SENSOR_GYRO, g, ts, false);
+        for (int p = 1; p < 4 && getenv("LARECOMP_SHAKE_TEST"); p++) {
+            float still[3] = {0, 0, 0}, b[3] = {0, SDL_STANDARD_GRAVITY + shake_test(frame, p, ts * 1e-9), 0};
+            sensor_sample(p, SDL_SENSOR_ACCEL, b, ts, false);
+            sensor_sample(p, SDL_SENSOR_GYRO, still, ts, false);
+        }
+        a[1] += shake_test(frame, 0, ts * 1e-9);
+        sensor_sample(0, SDL_SENSOR_ACCEL, a, ts, false);
+        sensor_sample(0, SDL_SENSOR_GYRO, g, ts, false);
     }
 }
 
 // LARECOMP_GYRO_TEST / LARECOMP_GYRO_SDL_TEST, once per presented frame (runtime/hle/input.c input_frame)
 void motion_frame(uint64_t frame) {
-    if (getenv("LARECOMP_GYRO_SDL_TEST")) { sdl_test_frame(frame, getenv("LARECOMP_GYRO_SDL_TEST")); return; }
+    if (getenv("LARECOMP_GYRO_SDL_TEST") || getenv("LARECOMP_SHAKE_TEST")) {
+        sdl_test_frame(frame, getenv("LARECOMP_GYRO_SDL_TEST") ? getenv("LARECOMP_GYRO_SDL_TEST") : "");
+        return;
+    }
     const char *spec = getenv("LARECOMP_GYRO_TEST");
     if (!spec) return;
     float w[3] = {0, 0, 0};
@@ -739,7 +800,7 @@ void motion_frame(uint64_t frame) {
     }
     pthread_mutex_lock(&g_lock);
     if (!m.test) m.test = true, m.accel[2] = -1, m.have_accel = true, LOG("[gyro] LARECOMP_GYRO_TEST: synthetic motion\n");
-    integrate(w, 1.0f / 60);
+    integrate(&m, w, 1.0f / 60);
     // (the accelerometer follows: gravity seen from the turned controller)
     m.accel[0] = -m.R[6], m.accel[1] = -m.R[7], m.accel[2] = -m.R[8];
     pthread_mutex_unlock(&g_lock);
@@ -927,15 +988,30 @@ HLE_FUNC("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19Si
 }
 
 // GetSixAxisSensorStates(SixAxisSensorState *out, int count, const SixAxisSensorHandle &) -> int: the newest `count`
-// samples, newest first (Paper Mario: The Origami King reads them each frame). The SDK's own reads them from hid's
-// shared memory, whose six-axis part the runtime doesn't keep: it could retry its read there forever (a hang loading
-// a save, 2026-12-01). The newest sample, as GetSixAxisSensorState gives it: one.
+// samples, newest first. The SDK's own reads them from hid's shared memory, whose six-axis part the runtime doesn't
+// keep: it could retry its read there forever (a hang loading a save in another game, 2026-12-01).
+// New Super Mario Bros. U Deluxe asks for 16 each step (main 0xae1218), takes as many as their sampling numbers say are
+// new, and drops all motion when any one of the 16 is empty (no acceleration, or exactly level: ring_add). Until v0.0.4
+// it got the newest one and 15 left empty: shaking the controller never did anything (discussion #3). Always 16 filled:
+// before there have been that many, the oldest again. (Its shake, main 0x6587ec: four steps close together with the
+// up and down acceleration changed by 0.28 G or more, one of them by 0.5.)
 HLE_FUNC("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE",
          hid_sixaxis_states) {
+    extern bool online_playing(void);
+    SixAxisState *out = (SixAxisState *)(uintptr_t)c->x[0];
     int count = (int)c->x[1];
-    if (count <= 0 || !c->x[0]) { c->x[0] = 0; return; }
-    hid_sixaxis_state(c);  // (x0: the first state)
-    c->x[0] = 1;
+    int player = c->x[2] ? (int)(*(uint32_t *)(uintptr_t)c->x[2] >> 8 & 0xFF) : 0;  // (hid_sixaxis_handles)
+    if (count <= 0 || !out) { c->x[0] = 0; return; }
+    memset(out, 0, (size_t)count * sizeof *out);
+    for (int i = 0; i < count; i++) out[i].dir[0] = out[i].dir[4] = out[i].dir[8] = 1;
+    c->x[0] = (uint64_t)count;
+    if (player > 3) player = 0;  // (handheld: player 1's)
+    if (!g_settings.gyro || online_playing()) return;  // (online only buttons and sticks travel)
+    pthread_mutex_lock(&g_lock);
+    const Motion *q = &g_m[player];
+    int64_t have = q->ring_n < RING ? q->ring_n : RING;
+    for (int i = 0; i < count && have; i++) out[i] = q->ring[(q->ring_n - 1 - (i < have ? i : have - 1)) % RING];
+    pthread_mutex_unlock(&g_lock);
 }
 
 HLE_FUNC("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", hid_sixaxis_at_rest) {

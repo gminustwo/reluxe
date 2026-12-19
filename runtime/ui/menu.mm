@@ -913,6 +913,18 @@ static void tab_gameplay_pikmin(void) {
                    "only the spin jump buttons spin (R and ZR; the Controls tab moves them).\n\nReluxe turns it off the "
                    "game's own way on the title screen: changing it takes effect the next time Reluxe starts."))
         settings_save();
+    {
+        char d[900], src[96];
+        const char *direct = motion_direct();
+        if (direct) snprintf(src, sizeof src, "%s, read beside Steam Input", direct);
+        else snprintf(src, sizeof src, "%s", motion_available() ? "motion found" : "no motion found");
+        snprintf(d, sizeof d, "The game's own motion controls, as on the Switch: shake the controller for a spin jump, or "
+                              "to drift toward the other players in a bubble.\n\nNeeds a controller with motion: DualSense, "
+                              "DualShock 4, Switch Pro Controller, Joy-Con, Steam Deck, Steam Controller (Xbox controllers "
+                              "have none). Through Steam Input too, for player 1. Not in online co-op, where only buttons "
+                              "and sticks are sent.\n\nYour controller: %s.", src);
+        if (opt_toggle("Motion controls", &g_settings.gyro, true, d)) settings_save();
+    }
     opt_section("Fast-forward");
     {
         // (FF_SPEED_MIN..MAX and 0, as fast as the computer goes)
