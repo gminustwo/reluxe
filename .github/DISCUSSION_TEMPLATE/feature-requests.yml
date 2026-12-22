@@ -26,4 +26,4 @@ body:
     attributes:
       label: Reluxe version
       description: In the lower right corner of the start screen.
-      placeholder: "0.0.3"
+      placeholder: "0.0.4"
