@@ -303,3 +303,4 @@ bool hdr_patch_tonemap(char **src);
 
 // ---- device / window (device.c)
 void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
+void vk_request_screenshot(void);

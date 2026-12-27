@@ -2,6 +2,9 @@
 #ifdef __APPLE__
 #include <dlfcn.h>
 #endif
+#ifdef _WIN32
+#include <direct.h>
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <math.h>
@@ -10,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../../paths.h"
@@ -1032,6 +1036,33 @@ void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) 
     SDL_DestroySurface(s);
 }
 
+// Player-triggered screenshot (F12 or controller Capture / Share; runtime/ui/menu.mm): saved on the next
+// presented frame to screenshots/reluxe_<date>_<time>.png next to the program (data root).
+static _Atomic bool g_user_shot_request;
+void vk_request_screenshot(void) { atomic_store(&g_user_shot_request, true); }
+
+static void user_screenshot_path(char *out, size_t n) {
+#ifdef _WIN32
+    _mkdir("screenshots");
+#else
+    mkdir("screenshots", 0755);
+#endif
+    time_t now = time(NULL);
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+#ifdef _WIN32
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    snprintf(out, n, "screenshots/reluxe_%04d-%02d-%02d_%02d-%02d-%02d.png",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    struct stat st;
+    for (int i = 2; stat(out, &st) == 0 && i < 100; i++)
+        snprintf(out, n, "screenshots/reluxe_%04d-%02d-%02d_%02d-%02d-%02d_%d.png",
+                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, i);
+}
+
 // ================================================================== game presentation (backend_present)
 // Draws the game's image into the window with the widescreen crop, then the overlay menu.
 extern void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]);
@@ -1221,6 +1252,8 @@ void backend_present_window(NvnTexture *t) {
         if (!shot && g_window_shot_request[0]) {
             snprintf(requested, sizeof requested, "%s", g_window_shot_request);
             g_window_shot_request[0] = 0;
+        } else if (!shot && atomic_exchange(&g_user_shot_request, false)) {
+            user_screenshot_path(requested, sizeof requested);
         } else {
             requested[0] = 0;
         }
