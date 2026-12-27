@@ -4120,7 +4120,7 @@ static bool fg_cbuf(int stage, int k, uint64_t size, VkSpan *out) {
             if (ac && ac->size != cc->size) ac = NULL;
         }
     }
-    if (!bc || bc->size != cc->size || fg_t >= 1) { *out = vk_transient_copy(c->data + cc->off, size, 256); return true; }
+    if (!bc || !ac || bc->size != cc->size || fg_t >= 1) { *out = vk_transient_copy(c->data + cc->off, size, 256); return true; }
     static uint32_t tmp[FG_CB_MAX / 4];
     fg_blend(tmp, ac ? (const uint32_t *)(a->data + ac->off) : NULL, (const uint32_t *)(b->data + bc->off),
              (const uint32_t *)(c->data + cc->off), (uint32_t)(size / 4), fg_t);
@@ -9390,6 +9390,116 @@ static bool fg_same_constants(const FgFrame *f, const FgDraw *x, const FgDraw *y
     return true;
 }
 
+// Similarity of two draws' constant buffers (same key): sum of finite float deltas across matching (stage, k) slots,
+// plus a penalty for integer/bitmask or slot mismatches. *max_jump gets the largest single-word float delta.
+static float fg_draw_dist(const FgFrame *c, const FgDraw *dx, const FgFrame *b, const FgDraw *dy, float limit,
+                          float *max_jump) {
+    float sum = 0, mj = 0;
+    uint32_t matched = 0;
+    for (uint32_t i = 0; i < dx->ncb; i++) {
+        const FgCb *cc = &c->cb[dx->cb0 + i], *bc = NULL;
+        if (i < dy->ncb) {
+            const FgCb *q = &b->cb[dy->cb0 + i];
+            if (q->stage == cc->stage && q->k == cc->k) bc = q;
+        }
+        for (uint32_t j = 0; !bc && j < dy->ncb; j++) {
+            const FgCb *q = &b->cb[dy->cb0 + j];
+            if (q->stage == cc->stage && q->k == cc->k) bc = q;
+        }
+        if (!bc || bc->size != cc->size) {
+            sum += 64.0f;
+            if (sum >= limit) break;
+            continue;
+        }
+        matched++;
+        const uint32_t *pa = (const uint32_t *)(b->data + bc->off);
+        const uint32_t *pb = (const uint32_t *)(c->data + cc->off);
+        const uint32_t nw = cc->size / 4;
+        for (uint32_t w = 0; w < nw; w++) {
+            uint32_t x = pa[w], y = pb[w];
+            if (x == y) continue;
+            uint32_t ex = (x >> 23) & 255, ey = (y >> 23) & 255;
+            bool fx = !(x & 0x7FFFFFFFu) || (ex >= 64 && ex <= 190);
+            bool fy = !(y & 0x7FFFFFFFu) || (ey >= 64 && ey <= 190);
+            if (fx && fy) {
+                float fa, fb;
+                memcpy(&fa, &x, 4), memcpy(&fb, &y, 4);
+                float d = fabsf(fb - fa);
+                if (d > mj) mj = d;
+                sum += d;
+            } else {
+                sum += 64.0f;
+            }
+            if (sum >= limit) break;
+        }
+        if (sum >= limit) break;
+    }
+    if (dy->ncb > matched) sum += 64.0f * (float)(dy->ncb - matched);
+    if (max_jump) *max_jump = mj;
+    return sum < limit ? sum : limit;
+}
+
+// Pair draws of one key between frame c and frame b. When a key has several draws (world-map flowers, coins, props),
+// frustum culling one object or swapping draw order shifts every later index by one; match by closest constant buffers
+// instead of blind draw order, leaving newly entered or wildly mismatched leftovers unpaired.
+#define FG_GROUP_MAX 128
+static void fg_pair_group(FgFrame *c, const FgFrame *b, const uint64_t (*kc)[2], uint64_t nc,
+                          const uint64_t (*kb)[2], uint64_t nb, uint32_t *paired) {
+    if (nc == 1 && nb == 1) {
+        c->draw[kc[0][1]].prev = (int32_t)kb[0][1];
+        (*paired)++;
+        return;
+    }
+    if (nc == nb) {
+        bool clean = true;
+        for (uint64_t n = 0; n < nc && clean; n++) {
+            float mj = 0;
+            fg_draw_dist(c, &c->draw[kc[n][1]], b, &b->draw[kb[n][1]], FLT_MAX, &mj);
+            if (mj > 0.5f) clean = false;
+        }
+        if (clean) {
+            for (uint64_t n = 0; n < nc; n++) c->draw[kc[n][1]].prev = (int32_t)kb[n][1];
+            *paired += (uint32_t)nc;
+            return;
+        }
+    }
+    if (nc > FG_GROUP_MAX || nb > FG_GROUP_MAX) {
+        if (nc == nb) {
+            for (uint64_t n = 0; n < nc; n++) c->draw[kc[n][1]].prev = (int32_t)kb[n][1];
+            *paired += (uint32_t)nc;
+        }
+        return;
+    }
+    static float dmat[FG_GROUP_MAX][FG_GROUP_MAX], jmat[FG_GROUP_MAX][FG_GROUP_MAX];
+    for (uint64_t u = 0; u < nc; u++) {
+        const FgDraw *dx = &c->draw[kc[u][1]];
+        for (uint64_t v = 0; v < nb; v++)
+            dmat[u][v] = fg_draw_dist(c, dx, b, &b->draw[kb[v][1]], FLT_MAX, &jmat[u][v]);
+    }
+    bool used_c[FG_GROUP_MAX] = {0}, used_b[FG_GROUP_MAX] = {0};
+    float good_mj = 0;
+    uint32_t ngood = 0;
+    const uint64_t lim = nc < nb ? nc : nb;
+    for (uint64_t step = 0; step < lim; step++) {
+        float best = FLT_MAX;
+        int bu = -1, bv = -1;
+        for (uint64_t u = 0; u < nc; u++) {
+            if (used_c[u]) continue;
+            for (uint64_t v = 0; v < nb; v++)
+                if (!used_b[v] && dmat[u][v] < best) best = dmat[u][v], bu = (int)u, bv = (int)v;
+        }
+        if (bu < 0) break;
+        const float mj = jmat[bu][bv];
+        if (mj > 128.0f) break;
+        if (ngood > 0 && mj > fmaxf(16.0f, good_mj * 6.0f)) break;
+        used_c[bu] = used_b[bv] = true;
+        c->draw[kc[bu][1]].prev = (int32_t)kb[bv][1];
+        (*paired)++;
+        if (mj > good_mj) good_mj = mj;
+        ngood++;
+    }
+}
+
 // Draws of one kind whose number of primitives changed. The ground is a draw for each of its tilesets, all with the
 // camera's matrix and each with as many tiles as are in view: as a column of them came into view, that tileset's draw
 // was another one than the frame before's, had no partner and was drawn where the new frame has it, the others part of
@@ -9413,7 +9523,14 @@ static void fg_pair_kinds(FgFrame *c, const FgFrame *b, uint64_t (*kc)[2], uint6
         while (i1 < nc && kc[i1][0] == kc[i][0]) i1++;
         while (j < nb && kb[j][0] < kc[i][0]) j++;
         for (j1 = j; j1 < nb && kb[j1][0] == kc[i][0];) j1++;
-        if (i1 - i == j1 - j) for (uint64_t n = 0; n < i1 - i; n++) c->draw[kc[i + n][1]].prev = (int32_t)kb[j + n][1];
+        if (i1 - i == j1 - j) {
+            for (uint64_t n = 0; n < i1 - i; n++) {
+                FgDraw *dx = &c->draw[kc[i + n][1]];
+                const FgDraw *dy = &b->draw[kb[j + n][1]];
+                if (dx->key == dy->key) continue;  // (same count: left unpaired on purpose by fg_pair_group)
+                dx->prev = (int32_t)kb[j + n][1];
+            }
+        }
         i = i1, j = j1;
     }
     for (uint64_t i = 0; i < c->ndraw; i++) kc[i][0] = c->draw[i].kind, kc[i][1] = i;
@@ -9454,7 +9571,13 @@ bool fg_frame_pair(uint32_t *paired, uint32_t *ndraw) {
     while (i < c->ndraw && j < b->ndraw) {
         if (kc[i][0] < kb[j][0]) i++;
         else if (kc[i][0] > kb[j][0]) j++;
-        else c->draw[kc[i][1]].prev = (int32_t)kb[j][1], i++, j++, (*paired)++;
+        else {
+            uint64_t i1 = i + 1, j1 = j + 1;
+            while (i1 < c->ndraw && kc[i1][0] == kc[i][0]) i1++;
+            while (j1 < b->ndraw && kb[j1][0] == kb[j][0]) j1++;
+            fg_pair_group(c, b, kc + i, i1 - i, kb + j, j1 - j, paired);
+            i = i1, j = j1;
+        }
     }
     const bool same = *paired * 2 >= c->ndraw;  // (most of it paired: the same scene)
     static int kinds = -1;  // (test) LARECOMP_FRAMES_KINDS=0: only draws with as many primitives as before, as it was
