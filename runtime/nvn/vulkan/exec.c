@@ -3977,14 +3977,20 @@ static VkDescriptorBufferInfo ubo_span(VkSpan s, uint64_t size) {
 // camera's matrices, the models' bones, the HUD's panes: what moves - into the game's own targets, so a picture between
 // two of the game's comes out where its own would. Nothing the game can see changes: the copies' reports, fences, uniform
 // writes, buffer copies and compute work are left out (fg_skips).
-typedef struct { uint64_t key, kind; uint32_t cb0, ncb; int32_t prev; } FgDraw;  // kind: the key but for the count
-typedef struct { uint8_t stage, k; uint32_t size; uint64_t off; } FgCb;
+typedef struct {
+    uint64_t key, kind;  // kind: the key but for the count
+    uint32_t cb0, ncb;
+    int32_t prev;
+    uint32_t glyph_size;
+    uint64_t glyph_off;
+} FgDraw;
+typedef struct { uint8_t stage, k; uint16_t pane; uint32_t size; uint64_t off; } FgCb;
 typedef struct {
     uint8_t *lists; uint64_t nlists, caplists;  // the copies: each list's records in a row, ending in CMD_END
     uint64_t *tops; uint64_t ntops, captops;    // where each list the game ran starts in them
     FgDraw *draw; uint64_t ndraw, capdraw;
     FgCb *cb; uint64_t ncb, capcb;
-    uint8_t *data; uint64_t ndata, capdata;     // the constant buffers' bytes
+    uint8_t *data; uint64_t ndata, capdata;     // constant buffers and glyph instances
     bool whole;  // every list since the last present was noted (none too big, nothing spoiled)
 } FgFrame;
 static FgFrame fg_frames[3];
@@ -4067,8 +4073,31 @@ static void fg_note_draw(const CmdRec *r) {
     if (st.program) k = hash_words(k, &st.program->stages[0].code_hash, 8), k = hash_words(k, &st.program->stages[1].code_hash, 8);
     uint64_t w[4] = {r->op, r->x[0], (uint64_t)(uintptr_t)st.rt.color[0], (uint64_t)(uintptr_t)st.rt.depth};
     const uint64_t kind = hash_words(k, w, sizeof w);
-    f->draw[f->ndraw] = (FgDraw){hash_words(kind, &r->x[2], 8), kind, (uint32_t)f->ncb, 0, -1};
+    f->draw[f->ndraw] = (FgDraw){.key = hash_words(kind, &r->x[2], 8), .kind = kind, .cb0 = (uint32_t)f->ncb, .prev = -1};
     fg_draw_at = (int64_t)f->ndraw++;
+}
+
+// Reluxe draws text as instances of one indexed quad. The glyphs themselves (64 bytes each) are in
+// vertex storage buffer 0. The game reuses that space, e.g. when a points popup appears before the
+// lives counter in the next frame. Keep each draw's bytes separate from the constants we interpolate.
+static void fg_note_glyphs(const CmdRec *r, const Prog *pr) {
+    FgFrame *f = &fg_frames[fg_cur];
+    if (fg_draw_at < 0 || !f->whole || !pr->vi->uses_gmem || pr->vi->uses_gmem_store ||
+        (uint32_t)r->x[2] != 6 || (uint32_t)r->x[5] || !gmem_windowed()) return;
+    Range sb = st.sbuf[0][0];
+    if (!sb.size || sb.size > FG_CB_MAX || sb.size != (uint64_t)(uint32_t)r->x[6] * 64 ||
+        sb.addr < HEAP_BASE || (sb.addr & 3) || sb.addr - HEAP_BASE > HEAP_MAX - sb.size ||
+        sb.addr - HEAP_BASE + sb.size > kernel_heap_size()) return;
+    // Only this text shader: a different shader could read other storage buffers through the same window.
+    if (pr->cmax[0] < 0x230) return;
+    const void *vs = (const void *)(uintptr_t)(pr->code[0] + 0x30);
+    if (hmix(1469598103934665603ull, vs, 0x200) != 0x6293b8c756a298dfull) return;
+    if (!FG_RESERVE(f, data, ndata, capdata, f->ndata + sb.size)) { f->whole = false; return; }
+    FgDraw *d = &f->draw[fg_draw_at];
+    d->glyph_off = f->ndata;
+    d->glyph_size = (uint32_t)sb.size;
+    memcpy(f->data + f->ndata, (const void *)(uintptr_t)sb.addr, sb.size);
+    f->ndata += sb.size;
 }
 
 // A draw's constant buffer as it is now (cbuf_info), once per stage and slot
@@ -4078,10 +4107,14 @@ static void fg_note_cb(int stage, int k, uint64_t addr, uint64_t size) {
     FgDraw *d = &f->draw[fg_draw_at];
     for (uint32_t i = d->cb0; i < d->cb0 + d->ncb; i++) if (f->cb[i].stage == stage && f->cb[i].k == k) return;
     if (d->cb0 + d->ncb != f->ncb) return;  // (another draw's came between: never, but then not noted)
-    uint64_t need = (f->ndata + size + 15) & ~15ull;
+    // CPU layout reads the entire pane. Keep the shader's original size for pairing and blending.
+    uint64_t bound = st.ubuf[0][0].size;
+    uint16_t pane = stage == 0 && k == 3 && (bound == 128 || bound == 560) ? (uint16_t)bound : 0;
+    uint64_t bytes = pane > size ? pane : size;
+    uint64_t need = (f->ndata + bytes + 15) & ~15ull;
     if (!FG_RESERVE(f, cb, ncb, capcb, f->ncb + 1) || !FG_RESERVE(f, data, ndata, capdata, need)) { f->whole = false; return; }
-    memcpy(f->data + f->ndata, (const void *)(uintptr_t)addr, size);
-    f->cb[f->ncb++] = (FgCb){(uint8_t)stage, (uint8_t)k, (uint32_t)size, f->ndata};
+    memcpy(f->data + f->ndata, (const void *)(uintptr_t)addr, bytes);
+    f->cb[f->ncb++] = (FgCb){(uint8_t)stage, (uint8_t)k, pane, (uint32_t)size, f->ndata};
     f->ndata = need;
     d->ncb++;
 }
@@ -5451,6 +5484,11 @@ static float g_mirror_w;  // mirror mode's composite: its render target width (r
 static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t set, int stage, ShaderInfo *si, const float *rscale_row0,
                                  uint32_t gx, uint32_t gy, uint32_t gz, const VkDescriptorImageInfo *pre_ii) {
     VkDescriptorSet ds = vk_alloc_set(layout);
+    const FgFrame *frame = &fg_frames[fg_cur];
+    const FgDraw *glyphs = NULL;
+    if (stage == 0 && si->uses_gmem && !si->uses_gmem_store && (uint64_t)fg_draw_at < frame->ndraw &&
+        frame->draw[fg_draw_at].glyph_size)
+        glyphs = &frame->draw[fg_draw_at];
     VkWriteDescriptorSet w[MAX_BIND];
     VkDescriptorBufferInfo bi[MAX_BIND];
     VkDescriptorImageInfo ii[MAX_BIND];
@@ -5504,12 +5542,19 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-            if (b->binding == GMEM_BUFFER_INDEX) {  // (the window made or grown first, then this stage's view of it)
+            if (b->binding == GMEM_BUFFER_INDEX && glyphs) {
+                // Bind the snapshot for the original and every replay. A previous submission's
+                // transient span may already have been recycled.
+                VkSpan s = vk_transient_copy(frame->data + glyphs->glyph_off, glyphs->glyph_size,
+                                             g_vk.props.limits.minStorageBufferOffsetAlignment);
+                bi[n] = (VkDescriptorBufferInfo){s.buf, s.off, glyphs->glyph_size};
+                if (g_debug_frame) LOG("[draw]   text: %u glyphs from the noted frame\n", glyphs->glyph_size / 64);
+            } else if (b->binding == GMEM_BUFFER_INDEX) {
                 gmem_info();
                 if (stage == 2 && xfb_active) gmem_view(&(Range){xfb_buf[0].addr, xfb_buf[0].size}, 1);  // (as xfb_layout had it)
                 else gmem_view(st.sbuf[stage], 16);
-            }
-            bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == XFB_BUFFER_INDEX ? xfb_cnt_info() : gmem_info();
+                bi[n] = gmem_info();
+            } else bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == XFB_BUFFER_INDEX ? xfb_cnt_info() : gmem_info();
             w[n].pBufferInfo = &bi[n];
         } else {
             continue;  // rscale: written below, once the textures (and their scales) are known
@@ -5526,8 +5571,11 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->binding == GMAP_BUFFER_INDEX) {  // (compute) this dispatch's fast-copy table: gfast_prepare
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == GBASE_BUFFER_INDEX) {  // the heap window binding 17 holds (gmem_info, above): where, how big
-            uint64_t gsz = gmem_buf ? gmem_view_size() : 0, gat = gmem_base + gmem_view_off;  // (64-bit: offset .x/.z, size
-            uint32_t gb[4] = {(uint32_t)gat, (uint32_t)gsz, (uint32_t)(gat >> 32), (uint32_t)(gsz >> 32)};  // .y/.w - translate.c)
+            uint64_t gsz = gmem_buf ? gmem_view_size() : 0, gat = gmem_base + gmem_view_off;
+            // Rebase the guest address in the driver constants to byte zero of this draw's window.
+            if (glyphs) gat = st.sbuf[0][0].addr - HEAP_BASE, gsz = glyphs->glyph_size;
+            // 64-bit offset in .x/.z and size in .y/.w (translate.c).
+            uint32_t gb[4] = {(uint32_t)gat, (uint32_t)gsz, (uint32_t)(gat >> 32), (uint32_t)(gsz >> 32)};
             bi[n] = ubo_span(vk_transient_copy(gb, sizeof gb, 256), sizeof gb);
         } else if (b->binding == XFB_MAP_INDEX) {  // (transform feedback) the capture's layout: xfb_layout
             bi[n] = ubo_span(vk_transient_copy(xfb_cur, sizeof xfb_cur, 256), sizeof xfb_cur);
@@ -6091,9 +6139,21 @@ static bool g_pane_ok;
 static float g_pane_lo[2], g_pane_hi[2];
 static bool g_pane_free;  // (marked to be drawn wherever it is: game.c wipe_place)
 static int g_pane_out;  // (which way it lies from its pane's own place: 1 to the right, -1 to the left, 0 about it)
+
+// CPU layout and vertex simulation need this frame's pane too, even after the guest has reused it.
+static Range ui2d_pane_buffer(void) {
+    Range u = st.ubuf[0][0];
+    const FgFrame *f = &fg_frames[fg_cur];
+    if (!fg_replay || (u.size != 128 && u.size != 560) || (uint64_t)fg_draw_at >= f->ndraw) return u;
+    const FgDraw *d = &f->draw[fg_draw_at];
+    for (uint32_t i = d->cb0; i < d->cb0 + d->ncb; i++)
+        if (f->cb[i].pane == u.size) return (Range){(uintptr_t)(f->data + f->cb[i].off), u.size};
+    return u;
+}
+
 static bool ui2d_pane_covers_screen(void) {
     extern bool game_ui_3d_by_depth(void);
-    Range u = st.ubuf[0][0];
+    Range u = ui2d_pane_buffer();
     g_pane_ok = false;
     if (!game_ui_3d_by_depth() || !u.addr || u.size != 560) return false;
     const float *f = (const float *)(uintptr_t)u.addr, *P = f, *M = f + 16, *R = f + 132;
@@ -6121,7 +6181,7 @@ static bool ui2d_pane_covers_screen(void) {
 // then colours) - the text's corner.
 static bool ui2d_pane_origin_row(float *s) {
     extern bool game_ui_3d_by_depth(void);
-    Range u = st.ubuf[0][0];
+    Range u = ui2d_pane_buffer();
     if (!game_ui_3d_by_depth() || !u.addr || !st.rt.ncolor || !st.rt.color[0] || st.viewport[0][3] <= 0) return false;
     const float *f = (const float *)(uintptr_t)u.addr, *P = f, *M = f + 16;
     float ny;
@@ -6143,7 +6203,7 @@ static bool ui2d_pane_origin_row(float *s) {
 // One of the game's own windows drawn (runtime/hle/game.c k_window_panes): its number, from its panes' z scale
 static void ui2d_window_look(void) {
     extern void game_window_drawn(int i);  // runtime/hle/game.c
-    Range u = st.ubuf[0][0];
+    Range u = ui2d_pane_buffer();
     if (u.size != 560 || !u.addr) return;
     float n = (fabsf(((const float *)(uintptr_t)u.addr)[16 + 10]) - 1) * 64;
     int i = n > 0.9f && n < 20 ? (int)lroundf(n) : 0;
@@ -6158,7 +6218,7 @@ static void ui2d_window_look(void) {
 static float g_ui2d_pz;  // (the layouts' projection's z scale)
 static int ui2d_pane_edge_side(void) {
     extern bool game_ui_3d_by_depth(void);
-    Range u = st.ubuf[0][0];
+    Range u = ui2d_pane_buffer();
     if (!game_ui_3d_by_depth() || !u.addr) return 0;
     const float *f = (const float *)(uintptr_t)u.addr;
     float mark, x;
@@ -6218,7 +6278,7 @@ static bool ui_boxed(Prog *pr, CmdRec *r, bool indexed) {
     // through the widened aspect - the hand icon at the bottom right filled the window for those frames, out past the
     // 16:9 HUD to the window's corner (issue #128: 2.4112 at 21:9's 2.3889).
     if (((pr->vi->cbuf_mask >> 3) & 1) && st.depth_range[0][1] > 5.1f / 1024) {
-        Range u = st.ubuf[0][0];
+        Range u = ui2d_pane_buffer();
         if (u.addr && u.size >= 64) {
             const float *m = (const float *)(uintptr_t)u.addr;
             float want = (16.0f / 9.0f) * (pass_sx / pass_sy);
@@ -6501,8 +6561,9 @@ static bool cpu_vs_init(CpuVs *c, Prog *pr, CmdRec *r, bool indexed) {
             c->cb[1] = (const uint8_t *)(uintptr_t)(ss->code_addr + ss->const_offset);
             c->cbsz[1] = ss->const_size > pr->vi->cbuf_size[1] ? ss->const_size : pr->vi->cbuf_size[1];
         } else if (k >= 3 && st.ubuf[0][k - 3].addr) {
-            c->cb[k] = (const uint8_t *)(uintptr_t)st.ubuf[0][k - 3].addr;
-            c->cbsz[k] = st.ubuf[0][k - 3].size > 0x10000 ? 0x10000 : (uint32_t)st.ubuf[0][k - 3].size;
+            Range u = k == 3 ? ui2d_pane_buffer() : st.ubuf[0][k - 3];
+            c->cb[k] = (const uint8_t *)(uintptr_t)u.addr;
+            c->cbsz[k] = u.size > 0x10000 ? 0x10000 : (uint32_t)u.size;
         } else {
             if (g_debug_frame) LOG("[draw]   cpu vs: constant buffer %d not bound\n", k);
             return false;
@@ -6988,6 +7049,7 @@ static void draw_(CmdRec *r, bool indexed) {
         g_cur_fs_hash = last_hash, g_cur_fs_addr = fs;
     }
     if (copy_instead_of_stretch(pr, g_cur_fs_hash)) return;
+    if (indexed && !fg_replay && g_fg_noting) fg_note_glyphs(r, pr);
     if (g_debug_frame) debug_draw(pr, r, indexed);
     else {  // (debug) LARECOMP_LOG_RT=<w>x<h>: every draw into a target that size, every frame (the water simulation's)
         static int lw = -1, lh;
