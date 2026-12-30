@@ -808,6 +808,7 @@ static void test_push(uint64_t frame, unsigned long start, unsigned long len, co
         SDL_PushEvent(&e);
         return;
     }
+    if (!strcmp(dev, "abort") && frame == start) abort();  // (what the log says of it)
     if (!strcmp(dev, "sdlpad")) {
         int b = bind_pad_from_name(arg);
         if (b < 0 || b >= SDL_GAMEPAD_BUTTON_COUNT || (frame != start && frame != start + len)) return;
@@ -857,7 +858,7 @@ static void host_test_frame(uint64_t frame) {
             unsigned long start = 0, len = 10;
             char dev[8] = "", name[400] = "";
             if (sscanf(tok, "%lu:%7[a-z]:%399[^:]:%lu", &start, dev, name, &len) < 3) continue;
-            if (!strcmp(dev, "type") || !strcmp(dev, "sdlpad") || !strcmp(dev, "sdlkey") || !strcmp(dev, "shot") ||
+            if (!strcmp(dev, "type") || !strcmp(dev, "abort") || !strcmp(dev, "sdlpad") || !strcmp(dev, "sdlkey") || !strcmp(dev, "shot") ||
                 !strcmp(dev, "point") || !strcmp(dev, "click") || !strcmp(dev, "mbutton")) {
                 test_push(frame, start, len, dev, name);
                 continue;
@@ -1041,10 +1042,28 @@ uint64_t input_player1_buttons(void) { return key_buttons | pad_buttons | script
 
 // Fast-forward's binding held (runtime/hle/game.c game_ff_frame): its controller button (g_bind_ff_pad) or its key
 // (BIND_FAST_FORWARD), not while the overlay menu or the name entry has the controls
+// A button that is also half of the menu's own chord (both sticks pressed in, Back + Start: runtime/ui/menu.mm) - as the
+// right stick's press, the default, is - waits a moment first, and a press the other half joins never counts, until it's
+// let go: opening and closing the menu ran the game fast for an instant, its sound crackling (issue #44).
 bool input_ff_held(void) {
-    if (menu_input_captured()) return false;
-    int sc = g_bind_key[BIND_FAST_FORWARD], pb = g_bind_ff_pad;
-    return (sc > 0 && held_key(sc)) || (pb >= 0 && pb < 32 && (pad_host_now >> pb & 1));
+    static const int8_t chord[][2] = {{SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK},
+                                      {SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START}};
+    static uint64_t since;  // (when it went down; 0: up)
+    static bool spent;
+    bool menu = menu_input_captured();
+    int sc = g_bind_key[BIND_FAST_FORWARD], pb = g_bind_ff_pad, other = -1;
+    bool pad = pb >= 0 && pb < 32 && (pad_host_now >> pb & 1);
+    for (int i = 0; i < 4; i++) if (chord[i / 2][i % 2] == pb) other = chord[i / 2][!(i % 2)];
+    if (!pad) {  // (a quick tap, let go within that moment, still is a press where one turns it on and the next off)
+        pad = since && !spent && g_settings.ff_toggle && SDL_GetTicks() - since < 120;
+        since = 0, spent = false;
+    } else if (other >= 0) {
+        uint64_t now = SDL_GetTicks();
+        if (!since) since = now ? now : 1;
+        if (menu || (pad_host_now >> other & 1)) spent = true;
+        pad = !spent && now - since >= 120;
+    }
+    return !menu && ((sc > 0 && held_key(sc)) || pad);
 }
 
 

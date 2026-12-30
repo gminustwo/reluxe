@@ -549,6 +549,8 @@ void bind_reset_slot(int dev, int slot) {
     result(1, BIND_DEV_KEY, slot, -1);
 }
 
+void bind_clear_ff_pad(void) { if (g_bind_ff_pad >= 0) assign(BIND_DEV_PAD, BIND_FAST_FORWARD, -1); }
+
 bool bind_capture_event(const SDL_Event *e) {
     int dev = cap_dev;
     if (dev < 0) return false;

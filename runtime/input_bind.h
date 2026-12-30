@@ -67,6 +67,7 @@ int bind_key_from_name(const char *name);      // bind_key_label's name -> keybo
 int bind_label_family(void);                   // the connected controller's family (also on the start screen)
 void bind_reset(int dev);
 void bind_reset_slot(int dev, int slot);       // one binding back to its default (one already on that swaps)
+void bind_clear_ff_pad(void);                  // fast-forward: no controller button
 bool bind_is_default(int dev);
 bool bind_is_default_slot(int dev, int slot);
 
