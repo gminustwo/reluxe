@@ -4544,17 +4544,14 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
         l = pl & ~(GMEM_PIECE - 1);
     }
     if (h <= l) return false;  // (no heap yet, or pools past it)
-    uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
-    uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;  // (no more than shaders reach:
-    if (reach && (!cap || reach < cap)) cap = reach;                                     // gmem_reach)
+    uint64_t cap = g_vk.max_alloc & ~0xFFFFull;  // (shaders may reach less of it: gmem_view)
     if (cap && h - l > cap) {
         // (windowed, not macOS) the top: the pools; else the bottom (shaders address the heap from its start; macOS
         // as before: a window there only grows, from the top down - gmem_grow keeps the old one past this size)
         if (gmem_windowed() && !GMEM_WINDOW) l = h - cap;
         else h = l + cap;
         static bool said;
-        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation or storage "
-                                    "buffer range): heap +%llu MB "
+        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation): heap +%llu MB "
                                     "to +%llu MB\n", (unsigned long long)((h - l) >> 20), (unsigned long long)(l >> 20),
                                     (unsigned long long)(h >> 20));
     }
@@ -4600,17 +4597,51 @@ static const char *vk_memory_text(void) {
     return out;
 }
 
-// How much of the window shaders reach: its size, but at most the device's storage buffer range (NVIDIA: 4 GB - 1).
+// How much of the window shaders reach at once: its size, but at most the device's storage buffer range (NVIDIA: 4 GB - 1).
 // TTYD's window grows to exactly 4 GB when the Glitz Pit arena loads; a 4 GB descriptor is past that limit and
 // every read through it came back zero - the material table too, so Mario and his partner were lit by nothing there
 // (black, 2026-12-02). Kept to a 4-byte multiple: the last word of a 4 GB window stays out of reach.
 static uint64_t gmem_reach(void) {
     uint64_t lim = g_vk.max_sbuf_range ? g_vk.max_sbuf_range & ~3ull : gmem_size;
-    if (gmem_size <= lim) return gmem_size;
-    static bool said;
-    if (!said) said = true, LOG("[vk] shader global memory: %llu MB window, shaders reach %llu bytes of it (the device's "
-                                "storage buffer range)\n", (unsigned long long)(gmem_size >> 20), (unsigned long long)lim);
-    return lim;
+    return gmem_size <= lim ? gmem_size : lim;
+}
+
+// Where in the window the shader stage being bound sees it from (its descriptor's offset, and gbase's). Where shaders
+// reach all of it, its start. Intel's Windows driver has 1 GB storage buffers and this game's pools span 1.5 GB: the
+// window was held to 1 GB ending at the pools' top, and what lay below it read as zero - the text's letters, in the first
+// pools made, so not a word of it in the whole game (issues #29, #35: HD 530, Iris Xe). There the view goes where the
+// stage's storage buffers are (r: the stage's st.sbuf, or a capture's buffer): they are far closer together than 1 GB.
+// Without any, the window's top, as before.
+static uint64_t gmem_view_off;
+static void gmem_view(const Range *r, int n) {
+    gmem_view_off = 0;
+    uint64_t reach = gmem_reach();
+    if (!gmem_buf || reach >= gmem_size) return;
+    const uint64_t align = 0x10000, top = (gmem_size - reach + align - 1) & ~(align - 1);  // (the last view: to the window's end)
+    static bool said, far_said;
+    if (!said) said = true, LOG("[vk] shader global memory: %llu MB window, shaders reach %llu MB of it at once (the device's storage "
+                                "buffer range): each draw's view goes where its storage buffers are\n",
+                                (unsigned long long)(gmem_size >> 20), (unsigned long long)(reach >> 20));
+    gmem_view_off = top;
+    const uint64_t w0 = HEAP_BASE + gmem_base;
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t a = r[i].addr, z = r[i].size;
+        if (!a || !z || a < w0 || a - w0 + z > gmem_size) continue;
+        if (a - w0 < lo) lo = a - w0;
+        if (a - w0 + z > hi) hi = a - w0 + z;
+    }
+    if (lo >= hi || lo >= top) return;  // (none, or all of them in the top one)
+    gmem_view_off = lo & ~(align - 1);
+    if (hi - gmem_view_off > reach && !far_said)
+        far_said = true, LOG("[vk] a shader's storage buffers lie further apart than shaders reach (heap +%llu MB to +%llu MB): the "
+                             "upper ones read zero\n", (unsigned long long)((gmem_base + lo) >> 20),
+                             (unsigned long long)((gmem_base + hi) >> 20));
+}
+// The view's size: what shaders reach, up to the window's end
+static uint64_t gmem_view_size(void) {
+    uint64_t reach = gmem_reach(), left = gmem_size - gmem_view_off;
+    return left < reach ? left : reach;
 }
 
 static bool gmem_touched;  // (a mirror) work recorded since the last gmem_mirror_sync reads or writes it
@@ -4637,11 +4668,11 @@ static VkDescriptorBufferInfo gmem_info(void) {
     }
     // (macOS: only the first window is made here, with draws recorded - gmem_grow grows it, between command lists)
     if (!off && !(GMEM_WINDOW && gmem_buf) && gmem_want(&lo, &hi) && (!gmem_buf || lo < gmem_base || hi > gmem_base + gmem_size)) {
-        if (gmem_buf) {  // (a window only grows: what it covered stays covered - up to what shaders reach, the top kept)
+        if (gmem_buf) {  // (a window only grows: what it covered stays covered - up to the largest allocation, the top kept)
             if (gmem_base < lo) lo = gmem_base;
             if (gmem_base + gmem_size > hi) hi = gmem_base + gmem_size;
-            uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;
-            if (reach && hi - lo > reach) lo = hi - reach;
+            uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
+            if (cap && hi - lo > cap) lo = hi - cap;
         }
         if ((lo != gmem_tried_lo || hi != gmem_tried_hi) && (gmem_tried_lo = lo, gmem_tried_hi = hi, !gmem_import(lo, hi - lo))) {
             if (!gmem_buf) {
@@ -4666,7 +4697,7 @@ static VkDescriptorBufferInfo gmem_info(void) {
                              "(+%llu MB to +%llu MB)\n", (unsigned long long)(pl >> 20), (unsigned long long)(ph >> 20),
                              (unsigned long long)(gmem_base >> 20), (unsigned long long)((gmem_base + gmem_size) >> 20));
         gmem_pieces_sync();  // (new pools since: their pieces bound)
-        return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_reach()};
+        return (VkDescriptorBufferInfo){gmem_buf, gmem_view_off, gmem_view_size()};
     }
     static uint32_t zero[1024];
     VkSpan s = vk_transient_copy(zero, sizeof zero, 256);
@@ -5078,7 +5109,8 @@ static bool xfb_layout(const NvnProgram *np, uint32_t out[4 + XFB_WORDS]) {
         for (uint32_t cc = 0; cc < comps; cc++) out[4 + k++] = attr << 2 | cc;
     }
     while (k < XFB_WORDS) out[4 + k++] = 0xFFFFFFFFu;
-    out[0] = (uint32_t)((a - HEAP_BASE - gmem_base) / 4);
+    gmem_view(&(Range){a, sz}, 1);  // (the geometry shader's view of the window: stage_set)
+    out[0] = (uint32_t)((a - HEAP_BASE - gmem_base - gmem_view_off) / 4);
     out[1] = words;
     out[2] = (uint32_t)(sz / (3ull * stride));
     out[3] = 0;
@@ -5459,6 +5491,11 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            if (b->binding == GMEM_BUFFER_INDEX) {  // (the window made or grown first, then this stage's view of it)
+                gmem_info();
+                if (stage == 2 && xfb_active) gmem_view(&(Range){xfb_buf[0].addr, xfb_buf[0].size}, 1);  // (as xfb_layout had it)
+                else gmem_view(st.sbuf[stage], 16);
+            }
             bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == XFB_BUFFER_INDEX ? xfb_cnt_info() : gmem_info();
             w[n].pBufferInfo = &bi[n];
         } else {
@@ -5476,8 +5513,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->binding == GMAP_BUFFER_INDEX) {  // (compute) this dispatch's fast-copy table: gfast_prepare
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == GBASE_BUFFER_INDEX) {  // the heap window binding 17 holds (gmem_info, above): where, how big
-            uint64_t gsz = gmem_buf ? gmem_reach() : 0;  // (64-bit: offset .x/.z, size .y/.w - translate.c)
-            uint32_t gb[4] = {(uint32_t)gmem_base, (uint32_t)gsz, (uint32_t)(gmem_base >> 32), (uint32_t)(gsz >> 32)};
+            uint64_t gsz = gmem_buf ? gmem_view_size() : 0, gat = gmem_base + gmem_view_off;  // (64-bit: offset .x/.z, size
+            uint32_t gb[4] = {(uint32_t)gat, (uint32_t)gsz, (uint32_t)(gat >> 32), (uint32_t)(gsz >> 32)};  // .y/.w - translate.c)
             bi[n] = ubo_span(vk_transient_copy(gb, sizeof gb, 256), sizeof gb);
         } else if (b->binding == XFB_MAP_INDEX) {  // (transform feedback) the capture's layout: xfb_layout
             bi[n] = ubo_span(vk_transient_copy(xfb_cur, sizeof xfb_cur, 256), sizeof xfb_cur);

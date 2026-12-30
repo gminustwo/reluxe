@@ -202,6 +202,8 @@ static void pick_device(void) {
         g_vk.max_sbuf_range = p2.properties.limits.maxStorageBufferRange;
         const char *e = getenv("LARECOMP_VK_MAX_ALLOC_MB");  // (test: a smaller device's limit - AMD's Windows driver: 2048)
         if (e && atoi(e) > 0 && ((uint64_t)atoi(e) << 20) < g_vk.max_alloc) g_vk.max_alloc = (uint64_t)atoi(e) << 20;
+        e = getenv("LARECOMP_VK_MAX_SBUF_MB");  // (test: how far shaders reach - Intel's Windows driver: 1023)
+        if (e && atoi(e) > 0 && ((uint64_t)atoi(e) << 20) < g_vk.max_sbuf_range) g_vk.max_sbuf_range = (uint64_t)atoi(e) << 20;
     }
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.phys, &nq, NULL);
