@@ -9425,8 +9425,8 @@ bool renderer_batched(void) {
 
 // ------------------------------------------------------------------ in-between frames: frames.c's side
 // The frame just presented, and the one before: both noted whole, nothing they use gone since, about the same draws.
-// Then each of its draws is paired with the same one a frame earlier - the same program, primitives and targets, the
-// n-th such draw with the n-th - and true.
+// Then each of its draws is paired with the same one a frame earlier - the same program, primitives and targets, and of
+// several such the one it is least unlike (fg_pair_key) - and true.
 static int fg_key_cmp(const void *a, const void *b) {
     const uint64_t *x = a, *y = b;
     return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1];
@@ -9439,6 +9439,123 @@ static bool fg_same_constants(const FgFrame *f, const FgDraw *x, const FgDraw *y
         if (p->stage != q->stage || p->k != q->k || p->size != q->size || memcmp(f->data + p->off, f->data + q->off, p->size)) return false;
     }
     return true;
+}
+
+// What tells the draws of one key apart: the words of their constants that aren't the same in all of one frame's (the
+// camera's, the lights' are), the first FG_VARY of them, as numbers. fg_vary[0]: the new frame's, [1] the one before's
+#define FG_ALIGN 128
+#define FG_VARY 64
+static float fg_vary[2][FG_ALIGN][FG_VARY];
+static float fg_number(uint32_t w) {  // (not an ordinary float - a flag, a whole number: far from any other)
+    const uint32_t e = w >> 23 & 255;
+    float v;
+    if (e == 255 || (!e && w << 1)) return (float)(int32_t)w * 1e4f;
+    memcpy(&v, &w, 4);
+    return v;
+}
+// How many words; -1: draws with other constant buffers than the first's among them
+static int fg_gather(const FgFrame *c, const FgFrame *b, const uint64_t (*kc)[2], int nc, const uint64_t (*kb)[2], int nb) {
+    static uint8_t mark[FG_CB_MAX / 64];  // (by 16 words)
+    const FgFrame *f[2] = {c, b};
+    const uint64_t (*k[2])[2] = {kc, kb};
+    const int n[2] = {nc, nb};
+    const FgDraw *ref[2] = {&c->draw[kc[0][1]], &b->draw[kb[0][1]]};
+    for (int s = 0; s < 2; s++) for (int i = 0; i < n[s]; i++) if (f[s]->draw[k[s][i][1]].ncb != ref[0]->ncb) return -1;
+    int out = 0;
+    for (uint32_t q = 0; q < ref[0]->ncb && out < FG_VARY; q++) {
+        const FgCb *r = &c->cb[ref[0]->cb0 + q];
+        const uint32_t blocks = (r->size + 63) / 64;
+        memset(mark, 0, blocks);
+        for (int s = 0; s < 2; s++) {
+            const uint8_t *first = f[s]->data + f[s]->cb[ref[s]->cb0 + q].off;
+            for (int i = 0; i < n[s]; i++) {
+                const FgCb *p = &f[s]->cb[f[s]->draw[k[s][i][1]].cb0 + q];
+                if (p->stage != r->stage || p->k != r->k || p->size != r->size) return -1;
+                const uint8_t *d = f[s]->data + p->off;
+                if (d == first) continue;
+                for (uint32_t a = 0; a + 1 < blocks; a++) if (!mark[a]) mark[a] = memcmp(d + a * 64, first + a * 64, 64) != 0;
+                if (blocks && !mark[blocks - 1]) mark[blocks - 1] = memcmp(d + (blocks - 1) * 64, first + (blocks - 1) * 64, r->size - (blocks - 1) * 64) != 0;
+            }
+        }
+        for (uint32_t a = 0; a < blocks; a++) {
+            if (!mark[a]) continue;
+            for (uint32_t w = a * 16; w < a * 16 + 16 && w < r->size / 4 && out < FG_VARY; w++, out++)
+                for (int s = 0; s < 2; s++)
+                    for (int i = 0; i < n[s]; i++)
+                        fg_vary[s][i][out] = fg_number(((const uint32_t *)(f[s]->data + f[s]->cb[f[s]->draw[k[s][i][1]].cb0 + q].off))[w]);
+        }
+    }
+    return out;
+}
+// How unlike the new frame's draw i and the j-th of the frame before are: those words' differences, each up to 1 (a
+// quarter of its size and a half away, as fg_blend's limit)
+static float fg_unlike(int i, int j, int words) {
+    const float *x = fg_vary[0][i], *y = fg_vary[1][j];
+    float sum = 0;
+    for (int w = 0; w < words; w++) {
+        const float ax = fabsf(x[w]), ay = fabsf(y[w]), d = fabsf(x[w] - y[w]) / ((ax > ay ? ax : ay) * 0.25f + 0.5f);
+        sum += d < 1 ? d : 1;
+    }
+    return sum;
+}
+
+// The draws of one key, nc of them now (kc) and nb a frame earlier (kb), in the order drawn. Things that look the same -
+// the world map's flowers, a course's coins and bushes - are such draws, and as one came into view or left it, each
+// after it was paired with its neighbor: drawn where the new frame has it, or part of the way to the neighbor, with
+// everything around it halfway - for a picture or two (issues #6 and #28; found by Tacitts, pull request #37). So the
+// two lists are laid side by side with gaps for what came and went, the way they are least unlike. A pair counts for
+// how much more unlike it is than the best either of the two could have: nothing for the same thing in both frames,
+// however far the camera moved it (that's in each one's constants, more in some than in others: no limit fits all).
+static uint32_t fg_pair_key(FgFrame *c, const FgFrame *b, const uint64_t (*kc)[2], int nc, const uint64_t (*kb)[2], int nb) {
+    static float m[FG_ALIGN][FG_ALIGN], sum[FG_ALIGN + 1][FG_ALIGN + 1], now[FG_ALIGN], was[FG_ALIGN];
+    const int both = nc < nb ? nc : nb;
+    const int words = nc > FG_ALIGN || nb > FG_ALIGN || (nc == 1 && nb == 1) ? -1 : fg_gather(c, b, kc, nc, kb, nb);
+    bool order = words < 0 || nc == nb;  // (each less unlike its own than the neighbors': nothing came or went)
+    for (int i = 0; words > 0 && i < nc && order; i++) {
+        const float own = fg_unlike(i, i, words) - 0.01f;
+        if (own <= 0) continue;
+        if ((i && fg_unlike(i, i - 1, words) < own) || (i + 1 < nb && fg_unlike(i, i + 1, words) < own)) order = false;
+    }
+    if (order) {
+        for (int i = 0; i < both; i++) c->draw[kc[i][1]].prev = (int32_t)kb[i][1];
+        return (uint32_t)both;
+    }
+    for (int j = 0; j < nb; j++) was[j] = 1e6f;
+    for (int i = 0; i < nc; i++) {
+        now[i] = 1e6f;
+        for (int j = 0; j < nb; j++) m[i][j] = fg_unlike(i, j, words), now[i] = fminf(now[i], m[i][j]), was[j] = fminf(was[j], m[i][j]);
+    }
+    for (int i = 0; i < nc; i++) for (int j = 0; j < nb; j++) m[i][j] -= fminf(now[i], was[j]);
+    const float gap = 0.02f;
+    for (int i = 0; i <= nc; i++)
+        for (int j = 0; j <= nb; j++) {
+            if (!i || !j) { sum[i][j] = (float)(i + j) * gap; continue; }
+            const float pair = sum[i - 1][j - 1] + m[i - 1][j - 1], skip = fminf(sum[i - 1][j], sum[i][j - 1]) + gap;
+            sum[i][j] = pair <= skip ? pair : skip;
+        }
+    int32_t of[FG_ALIGN];  // (each new draw's partner)
+    bool used[FG_ALIGN] = {0};
+    for (int i = 0; i < nc; i++) of[i] = -1;
+    for (int i = nc, j = nb; i && j;) {
+        if (sum[i][j] == sum[i - 1][j - 1] + m[i - 1][j - 1]) i--, j--, of[i] = j, used[j] = true;
+        else if (sum[i][j] == sum[i - 1][j] + gap) i--;
+        else j--;
+    }
+    for (int i = 0, j = 0; i < nc;) {  // as many left over on both sides between two pairs: those, in order (they changed)
+        if (of[i] >= 0) { j = of[i++] + 1; continue; }
+        int i1 = i, j1 = j;
+        while (i1 < nc && of[i1] < 0) i1++;
+        while (j1 < nb && !used[j1]) j1++;
+        if (i1 - i == j1 - j) for (; i < i1; i++, j++) of[i] = j, used[j] = true;
+        i = i1;
+    }
+    uint32_t n = 0;
+    for (int i = 0; i < nc; i++) {
+        for (int j = 0; j < nb && of[i] < 0; j++)  // drawn in another order than before
+            if (!used[j] && m[i][j] <= gap) of[i] = j, used[j] = true;
+        if (of[i] >= 0) c->draw[kc[i][1]].prev = (int32_t)kb[of[i]][1], n++;
+    }
+    return n;
 }
 
 // Draws of one kind whose number of primitives changed. The ground is a draw for each of its tilesets, all with the
@@ -9464,7 +9581,9 @@ static void fg_pair_kinds(FgFrame *c, const FgFrame *b, uint64_t (*kc)[2], uint6
         while (i1 < nc && kc[i1][0] == kc[i][0]) i1++;
         while (j < nb && kb[j][0] < kc[i][0]) j++;
         for (j1 = j; j1 < nb && kb[j1][0] == kc[i][0];) j1++;
-        if (i1 - i == j1 - j) for (uint64_t n = 0; n < i1 - i; n++) c->draw[kc[i + n][1]].prev = (int32_t)kb[j + n][1];
+        if (i1 - i == j1 - j)
+            for (uint64_t n = 0; n < i1 - i; n++)  // (of the same key: one that came and one that went, fg_pair_key)
+                if (c->draw[kc[i + n][1]].key != b->draw[kb[j + n][1]].key) c->draw[kc[i + n][1]].prev = (int32_t)kb[j + n][1];
         i = i1, j = j1;
     }
     for (uint64_t i = 0; i < c->ndraw; i++) kc[i][0] = c->draw[i].kind, kc[i][1] = i;
@@ -9505,7 +9624,13 @@ bool fg_frame_pair(uint32_t *paired, uint32_t *ndraw) {
     while (i < c->ndraw && j < b->ndraw) {
         if (kc[i][0] < kb[j][0]) i++;
         else if (kc[i][0] > kb[j][0]) j++;
-        else c->draw[kc[i][1]].prev = (int32_t)kb[j][1], i++, j++, (*paired)++;
+        else {
+            uint64_t i1 = i + 1, j1 = j + 1;
+            while (i1 < c->ndraw && kc[i1][0] == kc[i][0]) i1++;
+            while (j1 < b->ndraw && kb[j1][0] == kb[j][0]) j1++;
+            *paired += fg_pair_key(c, b, kc + i, (int)(i1 - i), kb + j, (int)(j1 - j));
+            i = i1, j = j1;
+        }
     }
     const bool same = *paired * 2 >= c->ndraw;  // (most of it paired: the same scene)
     static int kinds = -1;  // (test) LARECOMP_FRAMES_KINDS=0: only draws with as many primitives as before, as it was
