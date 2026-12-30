@@ -20,6 +20,7 @@
 #include "osk.h"
 #include "imgui_impl_vulkan.h"
 extern "C" bool vk_imgui_backend_init(void);  // runtime/nvn/vulkan/imgui_glue.cpp
+extern "C" void vk_request_screenshot(void);  // runtime/nvn/vulkan/device.c
 
 extern "C" {
 #include "../hle.h"
@@ -240,6 +241,10 @@ bool menu_handle_event(const SDL_Event *e) {
             settings_save();
             return true;
         }
+        if (!e->key.repeat && e->key.scancode == SDL_SCANCODE_F12) {
+            vk_request_screenshot();
+            return true;
+        }
         /* fallthrough */
     case SDL_EVENT_KEY_UP: {
         if (!capturing()) return false;
@@ -278,6 +283,10 @@ bool menu_handle_event(const SDL_Event *e) {
                 e->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE ? "Guide" : ls_down && rs_down ? "L3+R3" :
                 back_down && start_down ? "Minus+Plus" : "Start+Z");
             set_open(!g_open.load());
+            return true;
+        }
+        if (down && e->gbutton.button == SDL_GAMEPAD_BUTTON_MISC1) {
+            vk_request_screenshot();
             return true;
         }
         if (!capturing()) return false;
