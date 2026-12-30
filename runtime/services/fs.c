@@ -168,7 +168,7 @@ static void base_open(void) {
 }
 
 // ------------------------------------------------------------------ RomFS file index (offset -> path)
-typedef struct { uint64_t start, size; char *path; int fd; const uint8_t *mem; } Overlay;
+typedef struct { uint64_t start, size; char *path; int fd; const uint8_t *mem; const char *rom; } Overlay;
 // in-image patches (copies of RomFS tables with changes): header, dir meta, file hash, file meta
 typedef struct { uint64_t off, size; uint8_t *data; } Patch;
 static Patch patches[8];
@@ -549,7 +549,7 @@ static void builtin_file_changes(const uint8_t *fmeta, uint64_t fsz, uint64_t fo
         memcpy(ov_meta + rom_files[i].meta + 8, &rel, 8);
         memcpy(ov_meta + rom_files[i].meta + 0x10, &size, 8);
         if (ov_n == ov_cap) { ov_cap = ov_cap ? ov_cap * 2 : 256; ov = realloc(ov, sizeof *ov * ov_cap); }
-        ov[ov_n++] = (Overlay){ov_end, size, NULL, -1, f};
+        ov[ov_n++] = (Overlay){ov_end, size, NULL, -1, f, rom_files[i].path};
         builtin_blob[nbuiltin++] = f;
         ov_end = (ov_end + size + 0xF) & ~0xFull;
         LOG("[fs] %s: %d built-in changes (%llu bytes)\n", rom_files[i].path, nch, (unsigned long long)n);
@@ -613,6 +613,7 @@ static void rom_index(void) {
         ov[ov_n].path = strdup(host);
         ov[ov_n].fd = -1;
         ov[ov_n].mem = NULL;
+        ov[ov_n].rom = rom_files[i].path;
         ov_n++;
         ov_end = (ov_end + size + 0xF) & ~0xFull;
     }
@@ -740,8 +741,11 @@ static void romfs_lookup_test(void) {
     for (int i = 0; i < 4; i++) free(t[i]);
 }
 
-// Path of the RomFS file containing image offset `off` (NULL if none).
+// Path of the RomFS file containing image offset `off` (NULL if none). One a mod replaces is past the image's end, in
+// the mod's own: still the game's file - a course from a mod is that course (where the player is, runtime/hle/game.c).
 const char *romfs_file_at(uint64_t off) {
+    for (int i = 0; i < ov_n; i++)
+        if (off >= ov[i].start && off < ov[i].start + ov[i].size) return ov[i].rom;
     int lo = 0, hi = rom_nfiles - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;

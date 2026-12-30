@@ -52,7 +52,7 @@ static void rtld_fini(Cpu *c) { (void)c; }  // after nnMain returns: the process
 // range is claimed as this library loads, and a collision is reported by main (what holds the range: the log).
 static bool g_guest_reserved __attribute__((unused));  // (read on Android only)
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
-    if (plat_reserve_guest(GUEST_LO, GUEST_HI)) { g_guest_reserved = true; plat_guest_shared(HEAP_BASE, HEAP_BASE + HEAP_MAX); return; }
+    if (plat_reserve_guest(GUEST_LO, GUEST_HI)) { g_guest_reserved = true; return; }  // (the heap as dma-bufs: boot)
 #ifdef __ANDROID__
     return;
 #endif
@@ -131,7 +131,6 @@ static void teardown(void) {
         if (*p) { (*p)(); n++; }
     kernel_reset();
     if (!plat_reset_guest(GUEST_LO, GUEST_HI)) FATAL("cannot reset guest memory\n");
-    plat_guest_shared(HEAP_BASE, HEAP_BASE + HEAP_MAX);  // (the heap as dma-bufs again: platform.h)
     backend_guest_memory_reset();
     g_nmodules = 0;
     g_reboot = RT_REBOOT_NONE;
@@ -146,6 +145,10 @@ static void boot(const char *root) {
 
     char why[512];
     layout_choose(title_now()->a32);  // (where everything goes: a 32-bit game's all in the window's first 4 GB)
+    // (Linux) the heap as shareable memory, for the GPU's dma-bufs (platform.h) - each boot, once the layout says where
+    // it is. Done as the window was claimed it went to the 64-bit games' heap: a 32-bit one's first boot had none, and the
+    // host-pointer import in its place cost ~20 ms a frame on AMD (issue #39: 38 fps, 0.64x).
+    plat_guest_shared(HEAP_BASE, HEAP_BASE + HEAP_MAX);
     { extern void callring_init(void); callring_init(); }
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
     loader_load(exefs);

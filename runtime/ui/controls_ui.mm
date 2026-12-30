@@ -67,8 +67,12 @@ static void cell(int dev, int slot, int fam, int cap_dev, int cap_slot, int ms_l
     if (waiting) { ImGui::PushStyleColor(ImGuiCol_Button, chosen_col()); pushed++; }
     else if (dup) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.16f, 0.12f, 1)); pushed++; }
     if (!bind_is_default_slot(dev, slot)) { ImGui::PushStyleColor(ImGuiCol_Text, changed_col()); pushed++; }
+    // (fast-forward's controller button can be none at all, issue #44: a button beside it)
+    bool can_clear = dev == BIND_DEV_PAD && slot == BIND_FAST_FORWARD && !waiting && bind_pad_host(slot) >= 0;
+    float gap = ImGui::GetStyle().ItemInnerSpacing.x, w = -FLT_MIN;
+    if (can_clear) w = -(ImGui::CalcTextSize(tr("None")).x + ImGui::GetStyle().FramePadding.x * 2 + gap);
     bool create = !strncmp(lbl, "Create##", 8);  // (a DualSense's Create button, not the word: its name stays)
-    if (create ? ImGui::Button(lbl, ImVec2(-FLT_MIN, 0)) : tx::Button(lbl, ImVec2(-FLT_MIN, 0))) {
+    if (create ? ImGui::Button(lbl, ImVec2(w, 0)) : tx::Button(lbl, ImVec2(w, 0))) {
         if (waiting) bind_capture_cancel();
         else bind_capture_begin(dev, slot);
     }
@@ -79,6 +83,11 @@ static void cell(int dev, int slot, int fam, int cap_dev, int cap_slot, int ms_l
     }
     if (!waiting && !bind_is_default_slot(dev, slot) && ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click: back to the default");
     if (waiting && !ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f);  // (a capture started by a test hook)
+    if (can_clear) {
+        ImGui::SameLine(0, gap);
+        if (tx::Button("None##ff_pad")) bind_clear_ff_pad();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("No controller button fast-forwards"));
+    }
 }
 
 extern "C" void controls_bindings_draw(float scale) {

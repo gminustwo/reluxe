@@ -26,6 +26,7 @@ int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before 
 static const char *const k_worlds[10] = {"", "Acorn Plains", "Layer-Cake Desert", "Sparkling Waters", "Frosted Glacier",
                                          "Soda Jungle", "Rock-Candy Mines", "Meringue Clouds", "Peach's Castle", "Superstar Road"};
 static char g_place_buf[2][96];
+static void window_log(void);
 static _Atomic(const char *) g_place;
 const char *game_level_name(void) { const char *p = g_place; return p ? p : "-"; }
 const char *game_map_now(void) { return game_level_name(); }
@@ -170,6 +171,7 @@ void game_pace_present(int interval) {
         cheats_frame();
         if (g_guest.a32) map_view_return();
     }
+    window_log();
     {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
         extern void memscan_frame(uint64_t);
         extern uint64_t renderer_present_count(void);
@@ -194,11 +196,47 @@ void game_pace_present(int interval) {
 int rt_skip_cinematics(void) { return 0; }
 int rt_fov(void) { return g_settings.fov; }
 // (in a level: the place a course's, and its timer there - a course's own object, gone as it ends)
-bool game_in_play(void) {
+bool game_in_course(void) {
     extern uint32_t cheats_course_timer(void);
     const char *p = g_place;
     return p && strstr(p, "course") && cheats_course_timer();
 }
+// The game's own windows over a course - the pause menu, Toad's talk in a Toad House (a course too): menus, so there A
+// confirms and B goes back by the controller's labels, and the icons say so (issues #38, #43). Known by a pane of each
+// (Pack/Layout.pack): as the game places that pane - only while the window moves - it gets a mark, its z scale 1 + its
+// number here / 64, which everything in it inherits and each draw's constants show (exec.c ui2d_window_look).
+static const char *const k_window_panes[] = {
+    "N_PauseGame_00", "N_PauseGameDL_00", "N_PauseWithMii_00", "N_PauseChallenge_00", "N_PauseMovie_00",  // PauseGame
+    "N_KinopioWin_00", "N_W9Win_00",      // TalkWindow
+    "N_WinText_00",                       // CmnWindow (a question: leave the course?)
+    "N_CompleteBase_00",                  // InfoWindow
+};
+#define WINDOWS ((int)(sizeof k_window_panes / sizeof *k_window_panes))
+#define WINDOW_GONE_NS 120000000ull  // (not drawn for this long: gone)
+static _Atomic uint64_t g_window_ns[WINDOWS];  // when each was drawn last
+void game_window_drawn(int i) { if (i >= 0 && i < WINDOWS) g_window_ns[i] = plat_now_ns(); }
+static bool window_shown(int i) {
+    uint64_t t = g_window_ns[i];
+    return t && plat_now_ns() - t < WINDOW_GONE_NS;
+}
+static bool any_window_shown(void) {
+    for (int i = 0; i < WINDOWS; i++) if (window_shown(i)) return true;
+    return false;
+}
+static float window_mark(const char *name) {  // (0: not one)
+    for (int i = 0; i < WINDOWS; i++) if (!strncmp(name, k_window_panes[i], 24)) return 1 + (i + 1) / 64.0f;
+    return 0;
+}
+static void window_log(void) {  // (each frame shown: which windows came and went)
+    static uint32_t was;
+    for (int i = 0; i < WINDOWS; i++) {
+        bool on = window_shown(i);
+        if (on == (bool)(was >> i & 1)) continue;
+        was ^= 1u << i;
+        if (game_in_course()) LOG("[state] the game's window %s %s\n", k_window_panes[i], on ? "opened" : "closed");
+    }
+}
+bool game_in_play(void) { return game_in_course() && !any_window_shown(); }
 bool game_played_recently(uint64_t frames) { (void)frames; return false; }
 uint64_t game_screens_seen_ns(void) { return 0; }
 void game_gui_screen(int *now, int *before) { *now = *before = 0; }
@@ -526,6 +564,10 @@ void rt_ui2d_pane_calc32(Cpu *c) {
     const char *name = (const char *)(uintptr_t)(GUEST_WINDOW + p + 0x88);
     if (!strncmp(name, "W_Wipe", 6)) { wipe_place(p); return; }
     if ((name[0] != 'N' && name[0] != 'P') || (name[1] != '_' && (name[1] != 'a' || name[2] != '_'))) return;
+    if (name[0] == 'N' && (name[2] == 'P' || name[2] == 'K' || name[2] == 'W' || name[2] == 'C')) {
+        float mark = window_mark(name);
+        if (mark > 0) { gwf_set(p + 0x78, mark); return; }
+    }
     uint32_t parent = *gw32(p + 0xc), grand = ui2d_ptr(parent) ? *gw32(parent + 0xc) : 1;
     if (!ui2d_ptr(parent)) return;
     const char *const *list = k_edge_panes;
@@ -733,6 +775,25 @@ enum { CW_NONE, CW_SAVE };
 static bool story_course(const char *place);
 #define EXIT_KIND_PTR 0xec6d78u
 #define EXIT_LIFE_LOST 3
+// Where the course begins, as the map sets it (main 0x9f65e0): the start record (the object at main 0xe9a684: world,
+// course, area and entrance of the start before at +0x10, the next one's at +0x1c, its kind at +0x20 - 1 the course's
+// start, 2 its midway flag) from the midway record (0xe99dec's, +0x10: none if negative, its world, course, area and
+// entrance at +0x14), if that's this course's. Without it the last entrance gone through was used again - the boss's
+// door - and the Star Coins held at the flag were lost (issue #41); with no door since, the course's start.
+#define START_PTR 0xe9a684u
+#define MIDWAY_PTR 0xe99decu
+static bool retry_start(uint32_t course_obj) {
+    uint32_t so = *(const uint32_t *)(uintptr_t)(GUEST_WINDOW + START_PTR), mo = *(const uint32_t *)(uintptr_t)(GUEST_WINDOW + MIDWAY_PTR);
+    if (so < 0x200000u || so >= 0xF0000000u || mo < 0x200000u || mo >= 0xF0000000u) return false;
+    uint8_t *st = (uint8_t *)(uintptr_t)(GUEST_WINDOW + so);
+    const uint8_t *mw = (const uint8_t *)(uintptr_t)(GUEST_WINDOW + mo);
+    bool from_start = *(const uint8_t *)(uintptr_t)(GUEST_WINDOW + course_obj + 0x1a9e8);  // (the game's own exception)
+    bool flag = !from_start && *(const int32_t *)(mw + 0x10) >= 0 && mw[0x14] == st[0x10] && mw[0x15] == st[0x11];
+    st[0x1c] = st[0x10], st[0x1d] = st[0x11];
+    st[0x1e] = flag ? mw[0x16] : 0, st[0x1f] = flag ? mw[0x17] : 0xff;
+    *(uint32_t *)(st + 0x20) = flag ? 2 : 1;
+    return flag;
+}
 void rt_scene_switch32(Cpu *c) {
     if (!g_guest.a32) return;
     uint32_t *q = (uint32_t *)(uintptr_t)(GUEST_WINDOW + c->r[2]);
@@ -760,7 +821,7 @@ void rt_scene_switch32(Cpu *c) {
         return;
     }
     q[1] = SCENE_COURSE;  // (only the scene: this request is two words - what follows it is the handler's own)
-    LOG("[state] a life lost: straight back into the course\n");
+    LOG("[state] a life lost: straight back into the course, from its %s\n", retry_start(ek) ? "midway flag" : "start");
 }
 static struct {
     bool in, died, story;

@@ -4544,17 +4544,14 @@ static bool gmem_want(uint64_t *lo, uint64_t *hi) {
         l = pl & ~(GMEM_PIECE - 1);
     }
     if (h <= l) return false;  // (no heap yet, or pools past it)
-    uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
-    uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;  // (no more than shaders reach:
-    if (reach && (!cap || reach < cap)) cap = reach;                                     // gmem_reach)
+    uint64_t cap = g_vk.max_alloc & ~0xFFFFull;  // (shaders may reach less of it: gmem_view)
     if (cap && h - l > cap) {
         // (windowed, not macOS) the top: the pools; else the bottom (shaders address the heap from its start; macOS
         // as before: a window there only grows, from the top down - gmem_grow keeps the old one past this size)
         if (gmem_windowed() && !GMEM_WINDOW) l = h - cap;
         else h = l + cap;
         static bool said;
-        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation or storage "
-                                    "buffer range): heap +%llu MB "
+        if (!said) said = true, LOG("[vk] guest heap import limited to %llu MB (the device's largest allocation): heap +%llu MB "
                                     "to +%llu MB\n", (unsigned long long)((h - l) >> 20), (unsigned long long)(l >> 20),
                                     (unsigned long long)(h >> 20));
     }
@@ -4600,17 +4597,51 @@ static const char *vk_memory_text(void) {
     return out;
 }
 
-// How much of the window shaders reach: its size, but at most the device's storage buffer range (NVIDIA: 4 GB - 1).
+// How much of the window shaders reach at once: its size, but at most the device's storage buffer range (NVIDIA: 4 GB - 1).
 // TTYD's window grows to exactly 4 GB when the Glitz Pit arena loads; a 4 GB descriptor is past that limit and
 // every read through it came back zero - the material table too, so Mario and his partner were lit by nothing there
 // (black, 2026-12-02). Kept to a 4-byte multiple: the last word of a 4 GB window stays out of reach.
 static uint64_t gmem_reach(void) {
     uint64_t lim = g_vk.max_sbuf_range ? g_vk.max_sbuf_range & ~3ull : gmem_size;
-    if (gmem_size <= lim) return gmem_size;
-    static bool said;
-    if (!said) said = true, LOG("[vk] shader global memory: %llu MB window, shaders reach %llu bytes of it (the device's "
-                                "storage buffer range)\n", (unsigned long long)(gmem_size >> 20), (unsigned long long)lim);
-    return lim;
+    return gmem_size <= lim ? gmem_size : lim;
+}
+
+// Where in the window the shader stage being bound sees it from (its descriptor's offset, and gbase's). Where shaders
+// reach all of it, its start. Intel's Windows driver has 1 GB storage buffers and this game's pools span 1.5 GB: the
+// window was held to 1 GB ending at the pools' top, and what lay below it read as zero - the text's letters, in the first
+// pools made, so not a word of it in the whole game (issues #29, #35: HD 530, Iris Xe). There the view goes where the
+// stage's storage buffers are (r: the stage's st.sbuf, or a capture's buffer): they are far closer together than 1 GB.
+// Without any, the window's top, as before.
+static uint64_t gmem_view_off;
+static void gmem_view(const Range *r, int n) {
+    gmem_view_off = 0;
+    uint64_t reach = gmem_reach();
+    if (!gmem_buf || reach >= gmem_size) return;
+    const uint64_t align = 0x10000, top = (gmem_size - reach + align - 1) & ~(align - 1);  // (the last view: to the window's end)
+    static bool said, far_said;
+    if (!said) said = true, LOG("[vk] shader global memory: %llu MB window, shaders reach %llu MB of it at once (the device's storage "
+                                "buffer range): each draw's view goes where its storage buffers are\n",
+                                (unsigned long long)(gmem_size >> 20), (unsigned long long)(reach >> 20));
+    gmem_view_off = top;
+    const uint64_t w0 = HEAP_BASE + gmem_base;
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t a = r[i].addr, z = r[i].size;
+        if (!a || !z || a < w0 || a - w0 + z > gmem_size) continue;
+        if (a - w0 < lo) lo = a - w0;
+        if (a - w0 + z > hi) hi = a - w0 + z;
+    }
+    if (lo >= hi || lo >= top) return;  // (none, or all of them in the top one)
+    gmem_view_off = lo & ~(align - 1);
+    if (hi - gmem_view_off > reach && !far_said)
+        far_said = true, LOG("[vk] a shader's storage buffers lie further apart than shaders reach (heap +%llu MB to +%llu MB): the "
+                             "upper ones read zero\n", (unsigned long long)((gmem_base + lo) >> 20),
+                             (unsigned long long)((gmem_base + hi) >> 20));
+}
+// The view's size: what shaders reach, up to the window's end
+static uint64_t gmem_view_size(void) {
+    uint64_t reach = gmem_reach(), left = gmem_size - gmem_view_off;
+    return left < reach ? left : reach;
 }
 
 static bool gmem_touched;  // (a mirror) work recorded since the last gmem_mirror_sync reads or writes it
@@ -4637,11 +4668,11 @@ static VkDescriptorBufferInfo gmem_info(void) {
     }
     // (macOS: only the first window is made here, with draws recorded - gmem_grow grows it, between command lists)
     if (!off && !(GMEM_WINDOW && gmem_buf) && gmem_want(&lo, &hi) && (!gmem_buf || lo < gmem_base || hi > gmem_base + gmem_size)) {
-        if (gmem_buf) {  // (a window only grows: what it covered stays covered - up to what shaders reach, the top kept)
+        if (gmem_buf) {  // (a window only grows: what it covered stays covered - up to the largest allocation, the top kept)
             if (gmem_base < lo) lo = gmem_base;
             if (gmem_base + gmem_size > hi) hi = gmem_base + gmem_size;
-            uint64_t reach = g_vk.max_sbuf_range ? (g_vk.max_sbuf_range + 1) & ~0xFFFFull : 0;
-            if (reach && hi - lo > reach) lo = hi - reach;
+            uint64_t cap = g_vk.max_alloc & ~0xFFFFull;
+            if (cap && hi - lo > cap) lo = hi - cap;
         }
         if ((lo != gmem_tried_lo || hi != gmem_tried_hi) && (gmem_tried_lo = lo, gmem_tried_hi = hi, !gmem_import(lo, hi - lo))) {
             if (!gmem_buf) {
@@ -4666,7 +4697,7 @@ static VkDescriptorBufferInfo gmem_info(void) {
                              "(+%llu MB to +%llu MB)\n", (unsigned long long)(pl >> 20), (unsigned long long)(ph >> 20),
                              (unsigned long long)(gmem_base >> 20), (unsigned long long)((gmem_base + gmem_size) >> 20));
         gmem_pieces_sync();  // (new pools since: their pieces bound)
-        return (VkDescriptorBufferInfo){gmem_buf, 0, gmem_reach()};
+        return (VkDescriptorBufferInfo){gmem_buf, gmem_view_off, gmem_view_size()};
     }
     static uint32_t zero[1024];
     VkSpan s = vk_transient_copy(zero, sizeof zero, 256);
@@ -5078,7 +5109,8 @@ static bool xfb_layout(const NvnProgram *np, uint32_t out[4 + XFB_WORDS]) {
         for (uint32_t cc = 0; cc < comps; cc++) out[4 + k++] = attr << 2 | cc;
     }
     while (k < XFB_WORDS) out[4 + k++] = 0xFFFFFFFFu;
-    out[0] = (uint32_t)((a - HEAP_BASE - gmem_base) / 4);
+    gmem_view(&(Range){a, sz}, 1);  // (the geometry shader's view of the window: stage_set)
+    out[0] = (uint32_t)((a - HEAP_BASE - gmem_base - gmem_view_off) / 4);
     out[1] = words;
     out[2] = (uint32_t)(sz / (3ull * stride));
     out[3] = 0;
@@ -5459,6 +5491,11 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
             bi[n] = cbuf_info(stage, si, (int)b->binding, gx, gy, gz);
             w[n].pBufferInfo = &bi[n];
         } else if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            if (b->binding == GMEM_BUFFER_INDEX) {  // (the window made or grown first, then this stage's view of it)
+                gmem_info();
+                if (stage == 2 && xfb_active) gmem_view(&(Range){xfb_buf[0].addr, xfb_buf[0].size}, 1);  // (as xfb_layout had it)
+                else gmem_view(st.sbuf[stage], 16);
+            }
             bi[n] = b->binding == GFAST_BUFFER_INDEX ? gfast_info() : b->binding == XFB_BUFFER_INDEX ? xfb_cnt_info() : gmem_info();
             w[n].pBufferInfo = &bi[n];
         } else {
@@ -5476,8 +5513,8 @@ static VkDescriptorSet stage_set(Prog *p, VkDescriptorSetLayout layout, uint32_t
         if (b->binding == GMAP_BUFFER_INDEX) {  // (compute) this dispatch's fast-copy table: gfast_prepare
             bi[n] = ubo_span(vk_transient_copy(gmap_tab, sizeof gmap_tab, 256), sizeof gmap_tab);
         } else if (b->binding == GBASE_BUFFER_INDEX) {  // the heap window binding 17 holds (gmem_info, above): where, how big
-            uint64_t gsz = gmem_buf ? gmem_reach() : 0;  // (64-bit: offset .x/.z, size .y/.w - translate.c)
-            uint32_t gb[4] = {(uint32_t)gmem_base, (uint32_t)gsz, (uint32_t)(gmem_base >> 32), (uint32_t)(gsz >> 32)};
+            uint64_t gsz = gmem_buf ? gmem_view_size() : 0, gat = gmem_base + gmem_view_off;  // (64-bit: offset .x/.z, size
+            uint32_t gb[4] = {(uint32_t)gat, (uint32_t)gsz, (uint32_t)(gat >> 32), (uint32_t)(gsz >> 32)};  // .y/.w - translate.c)
             bi[n] = ubo_span(vk_transient_copy(gb, sizeof gb, 256), sizeof gb);
         } else if (b->binding == XFB_MAP_INDEX) {  // (transform feedback) the capture's layout: xfb_layout
             bi[n] = ubo_span(vk_transient_copy(xfb_cur, sizeof xfb_cur, 256), sizeof xfb_cur);
@@ -6090,6 +6127,16 @@ static bool ui2d_pane_origin_row(float *s) {
     *s = v < -1 ? -1 : v > 1 ? 1 : v;
     return true;
 }
+// One of the game's own windows drawn (runtime/hle/game.c k_window_panes): its number, from its panes' z scale
+static void ui2d_window_look(void) {
+    extern void game_window_drawn(int i);  // runtime/hle/game.c
+    Range u = st.ubuf[0][0];
+    if (u.size != 560 || !u.addr) return;
+    float n = (fabsf(((const float *)(uintptr_t)u.addr)[16 + 10]) - 1) * 64;
+    int i = n > 0.9f && n < 20 ? (int)lroundf(n) : 0;
+    if (i && fabsf(n - i) < 0.05f) game_window_drawn(i - 1);
+}
+
 // Reluxe's HUD groups at the screen's sides (runtime/hle/game.c rt_ui2d_pane_calc32: the lives, coins, score and time,
 // the map's) carry a mark in their panes' global matrices - a z scale of 4 (nothing a layout's draws show: their
 // vertices are at z 0; a pane's own is 1 at most) - read here from a draw's vertex constants: a picture pane's matrix
@@ -7003,8 +7050,9 @@ static void draw_(CmdRec *r, bool indexed) {
     HudSplit hud_split = {0};
     float hud_dx = 0, hud_far = 0, hud_k = 1;  // (hud_far: the shift to a side)
     int hud = 0;
+    ui2d_window_look();
     if (boxed && pass_sx > pass_sy * 1.01f) {
-        extern bool game_in_play(void);  // runtime/hle/game.c
+        extern bool game_in_course(void);  // runtime/hle/game.c
         static int env = -2;  // (test) LARECOMP_HUD=edges|21:9|middle: instead of the setting
         if (env == -2) {
             const char *e = getenv("LARECOMP_HUD");
@@ -7023,7 +7071,7 @@ static void draw_(CmdRec *r, bool indexed) {
         else if (on_glass()) {}  // (in the box, every draw of it alike)
         else if (place != HUD_MIDDLE && hud_far >= 1 && (edge_side = ui2d_pane_edge_side()) != 0)
             hud = edge_side, hud_dx = edge_side * hud_far;  // (Reluxe: a HUD group's pane, out to its side)
-        else if (place != HUD_MIDDLE && hud_far >= 1 && game_in_play()) {
+        else if (place != HUD_MIDDLE && hud_far >= 1 && game_in_course()) {
             if (helmet_frame(r)) hud_k = tw / bw;
             else if (!edge_overlay(g_cur_fs_hash)) {
                 hud = hud_side(pr, r, indexed, &hud_split);
@@ -7250,7 +7298,10 @@ static void draw_(CmdRec *r, bool indexed) {
     }
     uint8_t cull = st.poly[0];
     if (vkey.x_mode & 1) cull = 0;  // (mirror mode's composite: one full-screen quad, either winding)
-    VkCullModeFlags cm = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    // (3, both faces: how the game hides a mesh whose material says "none" - 3-Castle's end has a second layer of sky it
+    // never shows, drawn here as a black sheet over the first one, issue #40)
+    VkCullModeFlags cm = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT :
+                         cull == 3 ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE;
     bool ccw = st.poly[1] == 1;
     static int flipw = -1;  // LARECOMP_VK_FLIP_WINDING: invert the front-face mapping (A/B against Metal)
     if (flipw < 0) flipw = getenv("LARECOMP_VK_FLIP_WINDING") != NULL;
@@ -9374,8 +9425,8 @@ bool renderer_batched(void) {
 
 // ------------------------------------------------------------------ in-between frames: frames.c's side
 // The frame just presented, and the one before: both noted whole, nothing they use gone since, about the same draws.
-// Then each of its draws is paired with the same one a frame earlier - the same program, primitives and targets, the
-// n-th such draw with the n-th - and true.
+// Then each of its draws is paired with the same one a frame earlier - the same program, primitives and targets, and of
+// several such the one it is least unlike (fg_pair_key) - and true.
 static int fg_key_cmp(const void *a, const void *b) {
     const uint64_t *x = a, *y = b;
     return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1];
@@ -9388,6 +9439,123 @@ static bool fg_same_constants(const FgFrame *f, const FgDraw *x, const FgDraw *y
         if (p->stage != q->stage || p->k != q->k || p->size != q->size || memcmp(f->data + p->off, f->data + q->off, p->size)) return false;
     }
     return true;
+}
+
+// What tells the draws of one key apart: the words of their constants that aren't the same in all of one frame's (the
+// camera's, the lights' are), the first FG_VARY of them, as numbers. fg_vary[0]: the new frame's, [1] the one before's
+#define FG_ALIGN 128
+#define FG_VARY 64
+static float fg_vary[2][FG_ALIGN][FG_VARY];
+static float fg_number(uint32_t w) {  // (not an ordinary float - a flag, a whole number: far from any other)
+    const uint32_t e = w >> 23 & 255;
+    float v;
+    if (e == 255 || (!e && w << 1)) return (float)(int32_t)w * 1e4f;
+    memcpy(&v, &w, 4);
+    return v;
+}
+// How many words; -1: draws with other constant buffers than the first's among them
+static int fg_gather(const FgFrame *c, const FgFrame *b, const uint64_t (*kc)[2], int nc, const uint64_t (*kb)[2], int nb) {
+    static uint8_t mark[FG_CB_MAX / 64];  // (by 16 words)
+    const FgFrame *f[2] = {c, b};
+    const uint64_t (*k[2])[2] = {kc, kb};
+    const int n[2] = {nc, nb};
+    const FgDraw *ref[2] = {&c->draw[kc[0][1]], &b->draw[kb[0][1]]};
+    for (int s = 0; s < 2; s++) for (int i = 0; i < n[s]; i++) if (f[s]->draw[k[s][i][1]].ncb != ref[0]->ncb) return -1;
+    int out = 0;
+    for (uint32_t q = 0; q < ref[0]->ncb && out < FG_VARY; q++) {
+        const FgCb *r = &c->cb[ref[0]->cb0 + q];
+        const uint32_t blocks = (r->size + 63) / 64;
+        memset(mark, 0, blocks);
+        for (int s = 0; s < 2; s++) {
+            const uint8_t *first = f[s]->data + f[s]->cb[ref[s]->cb0 + q].off;
+            for (int i = 0; i < n[s]; i++) {
+                const FgCb *p = &f[s]->cb[f[s]->draw[k[s][i][1]].cb0 + q];
+                if (p->stage != r->stage || p->k != r->k || p->size != r->size) return -1;
+                const uint8_t *d = f[s]->data + p->off;
+                if (d == first) continue;
+                for (uint32_t a = 0; a + 1 < blocks; a++) if (!mark[a]) mark[a] = memcmp(d + a * 64, first + a * 64, 64) != 0;
+                if (blocks && !mark[blocks - 1]) mark[blocks - 1] = memcmp(d + (blocks - 1) * 64, first + (blocks - 1) * 64, r->size - (blocks - 1) * 64) != 0;
+            }
+        }
+        for (uint32_t a = 0; a < blocks; a++) {
+            if (!mark[a]) continue;
+            for (uint32_t w = a * 16; w < a * 16 + 16 && w < r->size / 4 && out < FG_VARY; w++, out++)
+                for (int s = 0; s < 2; s++)
+                    for (int i = 0; i < n[s]; i++)
+                        fg_vary[s][i][out] = fg_number(((const uint32_t *)(f[s]->data + f[s]->cb[f[s]->draw[k[s][i][1]].cb0 + q].off))[w]);
+        }
+    }
+    return out;
+}
+// How unlike the new frame's draw i and the j-th of the frame before are: those words' differences, each up to 1 (a
+// quarter of its size and a half away, as fg_blend's limit)
+static float fg_unlike(int i, int j, int words) {
+    const float *x = fg_vary[0][i], *y = fg_vary[1][j];
+    float sum = 0;
+    for (int w = 0; w < words; w++) {
+        const float ax = fabsf(x[w]), ay = fabsf(y[w]), d = fabsf(x[w] - y[w]) / ((ax > ay ? ax : ay) * 0.25f + 0.5f);
+        sum += d < 1 ? d : 1;
+    }
+    return sum;
+}
+
+// The draws of one key, nc of them now (kc) and nb a frame earlier (kb), in the order drawn. Things that look the same -
+// the world map's flowers, a course's coins and bushes - are such draws, and as one came into view or left it, each
+// after it was paired with its neighbor: drawn where the new frame has it, or part of the way to the neighbor, with
+// everything around it halfway - for a picture or two (issues #6 and #28; found by Tacitts, pull request #37). So the
+// two lists are laid side by side with gaps for what came and went, the way they are least unlike. A pair counts for
+// how much more unlike it is than the best either of the two could have: nothing for the same thing in both frames,
+// however far the camera moved it (that's in each one's constants, more in some than in others: no limit fits all).
+static uint32_t fg_pair_key(FgFrame *c, const FgFrame *b, const uint64_t (*kc)[2], int nc, const uint64_t (*kb)[2], int nb) {
+    static float m[FG_ALIGN][FG_ALIGN], sum[FG_ALIGN + 1][FG_ALIGN + 1], now[FG_ALIGN], was[FG_ALIGN];
+    const int both = nc < nb ? nc : nb;
+    const int words = nc > FG_ALIGN || nb > FG_ALIGN || (nc == 1 && nb == 1) ? -1 : fg_gather(c, b, kc, nc, kb, nb);
+    bool order = words < 0 || nc == nb;  // (each less unlike its own than the neighbors': nothing came or went)
+    for (int i = 0; words > 0 && i < nc && order; i++) {
+        const float own = fg_unlike(i, i, words) - 0.01f;
+        if (own <= 0) continue;
+        if ((i && fg_unlike(i, i - 1, words) < own) || (i + 1 < nb && fg_unlike(i, i + 1, words) < own)) order = false;
+    }
+    if (order) {
+        for (int i = 0; i < both; i++) c->draw[kc[i][1]].prev = (int32_t)kb[i][1];
+        return (uint32_t)both;
+    }
+    for (int j = 0; j < nb; j++) was[j] = 1e6f;
+    for (int i = 0; i < nc; i++) {
+        now[i] = 1e6f;
+        for (int j = 0; j < nb; j++) m[i][j] = fg_unlike(i, j, words), now[i] = fminf(now[i], m[i][j]), was[j] = fminf(was[j], m[i][j]);
+    }
+    for (int i = 0; i < nc; i++) for (int j = 0; j < nb; j++) m[i][j] -= fminf(now[i], was[j]);
+    const float gap = 0.02f;
+    for (int i = 0; i <= nc; i++)
+        for (int j = 0; j <= nb; j++) {
+            if (!i || !j) { sum[i][j] = (float)(i + j) * gap; continue; }
+            const float pair = sum[i - 1][j - 1] + m[i - 1][j - 1], skip = fminf(sum[i - 1][j], sum[i][j - 1]) + gap;
+            sum[i][j] = pair <= skip ? pair : skip;
+        }
+    int32_t of[FG_ALIGN];  // (each new draw's partner)
+    bool used[FG_ALIGN] = {0};
+    for (int i = 0; i < nc; i++) of[i] = -1;
+    for (int i = nc, j = nb; i && j;) {
+        if (sum[i][j] == sum[i - 1][j - 1] + m[i - 1][j - 1]) i--, j--, of[i] = j, used[j] = true;
+        else if (sum[i][j] == sum[i - 1][j] + gap) i--;
+        else j--;
+    }
+    for (int i = 0, j = 0; i < nc;) {  // as many left over on both sides between two pairs: those, in order (they changed)
+        if (of[i] >= 0) { j = of[i++] + 1; continue; }
+        int i1 = i, j1 = j;
+        while (i1 < nc && of[i1] < 0) i1++;
+        while (j1 < nb && !used[j1]) j1++;
+        if (i1 - i == j1 - j) for (; i < i1; i++, j++) of[i] = j, used[j] = true;
+        i = i1;
+    }
+    uint32_t n = 0;
+    for (int i = 0; i < nc; i++) {
+        for (int j = 0; j < nb && of[i] < 0; j++)  // drawn in another order than before
+            if (!used[j] && m[i][j] <= gap) of[i] = j, used[j] = true;
+        if (of[i] >= 0) c->draw[kc[i][1]].prev = (int32_t)kb[of[i]][1], n++;
+    }
+    return n;
 }
 
 // Draws of one kind whose number of primitives changed. The ground is a draw for each of its tilesets, all with the
@@ -9413,7 +9581,9 @@ static void fg_pair_kinds(FgFrame *c, const FgFrame *b, uint64_t (*kc)[2], uint6
         while (i1 < nc && kc[i1][0] == kc[i][0]) i1++;
         while (j < nb && kb[j][0] < kc[i][0]) j++;
         for (j1 = j; j1 < nb && kb[j1][0] == kc[i][0];) j1++;
-        if (i1 - i == j1 - j) for (uint64_t n = 0; n < i1 - i; n++) c->draw[kc[i + n][1]].prev = (int32_t)kb[j + n][1];
+        if (i1 - i == j1 - j)
+            for (uint64_t n = 0; n < i1 - i; n++)  // (of the same key: one that came and one that went, fg_pair_key)
+                if (c->draw[kc[i + n][1]].key != b->draw[kb[j + n][1]].key) c->draw[kc[i + n][1]].prev = (int32_t)kb[j + n][1];
         i = i1, j = j1;
     }
     for (uint64_t i = 0; i < c->ndraw; i++) kc[i][0] = c->draw[i].kind, kc[i][1] = i;
@@ -9454,7 +9624,13 @@ bool fg_frame_pair(uint32_t *paired, uint32_t *ndraw) {
     while (i < c->ndraw && j < b->ndraw) {
         if (kc[i][0] < kb[j][0]) i++;
         else if (kc[i][0] > kb[j][0]) j++;
-        else c->draw[kc[i][1]].prev = (int32_t)kb[j][1], i++, j++, (*paired)++;
+        else {
+            uint64_t i1 = i + 1, j1 = j + 1;
+            while (i1 < c->ndraw && kc[i1][0] == kc[i][0]) i1++;
+            while (j1 < b->ndraw && kb[j1][0] == kb[j][0]) j1++;
+            *paired += fg_pair_key(c, b, kc + i, (int)(i1 - i), kb + j, (int)(j1 - j));
+            i = i1, j = j1;
+        }
     }
     const bool same = *paired * 2 >= c->ndraw;  // (most of it paired: the same scene)
     static int kinds = -1;  // (test) LARECOMP_FRAMES_KINDS=0: only draws with as many primitives as before, as it was

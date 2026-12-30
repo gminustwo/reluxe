@@ -9,6 +9,7 @@
 #include <shellapi.h>
 #include <timeapi.h>
 #include <io.h>
+#include <signal.h>
 
 #include "../platform.h"
 #include "../launcher_cli.h"
@@ -589,12 +590,24 @@ static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
     rt_fault_report(what, fa, ep->ContextRecord->Rip, lr);
 }
 
+// abort() (a failed check in a library, an uncaught C++ exception): Windows ends the program at once, as 0xC0000409, and
+// no exception reaches the filter above - the log just stopped (issues #7, #30). Its stack first.
+void rt_fatal_trace(void) __attribute__((noreturn));  // runtime/dispatch.c
+static void on_abort(int sig) {
+    static volatile LONG once;
+    (void)sig;
+    if (InterlockedExchange(&once, 1)) return;  // (nested, or another thread's: just die)
+    fprintf(stderr, "\n*** the program called abort() (thread %lu)\n", (unsigned long)GetCurrentThreadId());
+    rt_fatal_trace();
+}
+
 void plat_crash_handler_install(void) {
     ULONG guarantee = 64 << 10;  // room for the report after a stack overflow
     SetThreadStackGuarantee(&guarantee);
     if (g_report_crashes) return;
     g_report_crashes = true;
     SetUnhandledExceptionFilter(unhandled_filter);
+    signal(SIGABRT, on_abort);
 }
 
 // ---- POSIX shims (win_compat.h)

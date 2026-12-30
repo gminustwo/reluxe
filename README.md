@@ -45,7 +45,8 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
 - HDR: the bright parts of the world - the sun on the clouds, fire, lava, glints - go past paper white up to your
   display's peak, while the HUD stays at its own white; peak, paper white and HUD brightness settings
 - Gameplay tab: save after every course (on by default; the game saves as it does after a tower or castle), retry
-  after losing a life (straight back into the course after the wipe, without the map), and the mid-air spin on the jump
+  after losing a life (straight back into the course after the wipe, without the map: from its midway flag, with the
+  Star Coins held there, once that's reached), and the mid-air spin on the jump
   buttons off by default (A or B pressed again in the air no longer spins; R and ZR still do)
 - Co-op for two to four players on one computer: connect a controller for each player and press any button on it, then
   choose how many are playing after picking a save file (or pause and pick Change Players). With one controller, the
@@ -65,7 +66,8 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
   texture mods (PNG or DDS) with a texture dump to make them from
 - Save import: the start screen lists the saves Ryujinx, yuzu, suyu, Sudachi, Citron, Eden and torzu keep on this
   computer
-- Fast-forward (the right stick pressed in, or the key left of 1), with its speed in the Gameplay tab
+- Fast-forward (the right stick pressed in, or the key left of 1), with its speed in the Gameplay tab and its button in
+  the Controls tab, where a controller can also go without one
 - Shaders built ahead of time, so nothing hitches the first time it's drawn
 - A clean start screen: the game starts only from **Play** (or straight away with `--play`); Settings, setup and the game
   files from there. Settings (there and in the F1 menu) is set in the game's own lettering, read from your game files

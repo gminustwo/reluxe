@@ -1178,11 +1178,33 @@ static void wav_header(FILE *f, int ch, uint32_t bytes) {
     fseek(f, 0, SEEK_END);
 }
 
+// Where the sound goes, in the log (a report of no sound at all, issue #33, couldn't say): the sound system SDL took,
+// the device its stream is on - again whenever the system moves it to another - and, at the start, the other outputs.
+static void log_output(Renderer *r, bool start) {
+    static char was[160];
+    const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(r->stream)), *drv = SDL_GetCurrentAudioDriver();
+    if (!name) name = "?";
+    if (!start && !strncmp(was, name, sizeof was - 1)) return;
+    snprintf(was, sizeof was, "%s", name);
+    const char *asked = SDL_GetHint(SDL_HINT_AUDIO_DRIVER);
+    LOG("[audio] the sound goes to \"%s\" through %s%s%s\n", name, drv ? drv : "?", asked ? ", asked for by SDL_AUDIO_DRIVER=" : "",
+        asked ? asked : "");
+    if (!start) return;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n && i < 12; i++) {
+        const char *o = SDL_GetAudioDeviceName(ids[i]);
+        LOG("[audio] output %d of %d: \"%s\"\n", i + 1, n, o ? o : "?");
+    }
+    SDL_free(ids);
+}
+
 // The stream's channels for the Speakers setting, when it has changed or (Auto) the device has: the default device
 // changed - headphones plugged in - or its speaker setup did. Data already queued plays out in its own format.
 static void renderer_speakers(Renderer *r) {
     int dc, ch = out_channels(SDL_GetAudioStreamDevice(r->stream), &dc);
     g_device_ch = dc;
+    log_output(r, false);
     if (ch == r->out_ch) return;
     SDL_AudioSpec spec = {SDL_AUDIO_F32, ch, (int)r->sample_rate};
     if (!SDL_SetAudioStreamFormat(r->stream, &spec, NULL)) {
@@ -1274,6 +1296,8 @@ static void *renderer_tick(void *arg) {
         }
     }
     int speakers = g_settings.speakers, since = 0;
+    bool heard = false;   // (some sound has gone to the device)
+    float loudest = 0;    // (of the last 30 s)
     Drain drain = {0};
     uint64_t seen = 0;  // the game's updates when the last frame was signaled
     while (!r->quit) {
@@ -1331,6 +1355,10 @@ static void *renderer_tick(void *arg) {
         if (r->stream && (!ff || SDL_GetAudioStreamQueued(r->stream) < target * r->out_ch * (int)sizeof(float))) {
             speaker_layout(sink, out, r->out_ch, N);
             apply_gain(r->stream);
+            float top = 0;
+            for (uint32_t i = 0; i < N * (uint32_t)r->out_ch; i++) top = fabsf(out[i]) > top ? fabsf(out[i]) : top;
+            if (top > 0.001f && !heard) heard = true, LOG("[audio] the game's first sound goes out (volume %.2f)\n", g_settings.volume);
+            if (top > loudest) loudest = top;
             SDL_PutAudioStreamData(r->stream, out, (int)(N * r->out_ch * sizeof(float)));
         }
         if (r->wav && playing) {
@@ -1351,8 +1379,9 @@ static void *renderer_tick(void *arg) {
             uint64_t u = r->updates, late = r->late;
             pthread_mutex_unlock(&r->lock);
             LOG("[audren] the last 6000 frames: %llu updates from the game, %llu frames signaled before it saw the one "
-                "before, %llu made without its update\n", (unsigned long long)(u - last_u),
-                (unsigned long long)(r->unseen - last_unseen), (unsigned long long)(late - last_late));
+                "before, %llu made without its update; the loudest sample sent %.2f\n", (unsigned long long)(u - last_u),
+                (unsigned long long)(r->unseen - last_unseen), (unsigned long long)(late - last_late), loudest);
+            loudest = 0;
             last_u = u, last_unseen = r->unseen, last_late = late;
         }
     }
@@ -1725,6 +1754,7 @@ static void renderer_open_output(Renderer *r) {
     if (!r->stream) { LOG("[audren] SDL audio open failed: %s\n", SDL_GetError()); return; }
     g_out_ch = r->out_ch, g_device_ch = dc;
     LOG("[audren] speakers %s (device: %d channels)\n", layout_name(r->out_ch), dc);
+    log_output(r, true);
     if (getenv("LARECOMP_AUDIO_GAIN")) SDL_SetAudioStreamGain(r->stream, (float)atof(getenv("LARECOMP_AUDIO_GAIN")));
     SDL_ResumeAudioStreamDevice(r->stream);
 }
