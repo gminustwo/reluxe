@@ -503,9 +503,10 @@ void report_setup_text(char *buf, size_t n) {
                     : getenv("SteamGameId") || getenv("SteamAppId") || getenv("SteamOverlayGameId") ? "Steam" : NULL;
     str_printf(&b, how ? ", started from %s" : ", not started from Steam", how);
     SDL_Window *w = ui_window();
+    extern bool window_is_fullscreen(SDL_Window *w);
     const SDL_DisplayMode *dm = w ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(w)) : NULL;
     if (dm) str_printf(&b, "; display %dx%d at %.0f Hz%s", dm->w, dm->h, dm->refresh_rate,
-                       w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) ? ", fullscreen" : ", windowed");
+                       w && window_is_fullscreen(w) ? ", fullscreen" : ", windowed");
     static const char *const ups[] = {"bilinear", "?", "FSR 1", "FSR 3", "FSR 4"};
     int u = g_settings.upscaler >= 0 && g_settings.upscaler <= 4 ? g_settings.upscaler : 1;
     if (g_settings.frame_rate < 0) str_cat(&b, g_settings.frame_rate == FPS_DISPLAY ? "; the display's FPS" : "; uncapped FPS");

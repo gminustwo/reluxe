@@ -1098,6 +1098,9 @@ void backend_present(NvnTexture *t) {
     backend_game_frame(t);
 }
 
+// (window_fullscreen, below) the screen's height while the window is one row taller, else 0
+static _Atomic int fill_screen_h;
+
 // (apart from the rest for runtime/hle/gvk_frames.c, which shows more pictures than the game's, from a thread of its own)
 void backend_present_window(NvnTexture *t) {
     g_last_presented = t;
@@ -1155,6 +1158,8 @@ void backend_present_window(NvnTexture *t) {
     }
     if (have) {
         double dw = g_vk.sc_extent.width, dh = g_vk.sc_extent.height;
+        int screen_h = atomic_load(&fill_screen_h);  // (the picture is laid out for the screen, not the window's one row more)
+        if (screen_h && dh == screen_h + 1) dh = screen_h;
         extern bool widescreen_allowed(void);  // runtime/hle/game.c
         // render scale + placement in the window: runtime/nvn/output_scale.c (Video tab "Internal resolution");
         // no GPU timer here (-1): dynamic resolution goes by the frame time. The scale is of the presented image's
@@ -1187,7 +1192,8 @@ void backend_present_window(NvnTexture *t) {
         }
         renderer_set_scale((float)sx, (float)sy);
         {
-            const float r[4] = {(float)(vx / dw), (float)(vy / dh), (float)(vw / dw), (float)(vh / dh)};
+            const float r[4] = {(float)(vx / dw), (float)(vy / g_vk.sc_extent.height), (float)(vw / dw),
+                                (float)(vh / g_vk.sc_extent.height)};
             for (int i = 0; i < 4; i++) {
                 uint32_t b;
                 memcpy(&b, &r[i], 4);
@@ -1414,6 +1420,91 @@ static void choose_api(void) {
 }
 #endif
 
+// ---- fullscreen
+// Windows, the setting "Fullscreen as a window". Where a window covers exactly the whole screen, Windows and the graphics
+// driver treat it as a fullscreen game, and on a Ryzen 5 3550H (Vega 8, driver 23.19.16) the CPU's clock then fell from
+// 3.1 to 1.4 GHz: the world map ran at 46-50 fps. A borderless window one row taller than the screen keeps the clock at
+// 2.5 GHz and the map at 60. The row past the screen's lower edge is never seen (a screen below this one shows it): the
+// picture is laid out for the screen's own height (backend_present_window), none of its rows scaled. Main thread.
+#ifdef _WIN32
+static bool fill_on, fill_top, fill_was_max;
+static SDL_Rect fill_now, fill_back;  // the screen it fills, and the window to go back to
+
+static void fill_place(SDL_Window *w, const SDL_Rect *screen) {
+    if (!fill_on || !SDL_RectsEqual(screen, &fill_now))
+        LOG("[display] fullscreen as a window: %dx%d at %d,%d\n", screen->w, screen->h + 1, screen->x, screen->y);
+    fill_now = *screen, fill_on = true;
+    atomic_store(&fill_screen_h, screen->h);
+    SDL_SetWindowPosition(w, screen->x, screen->y);
+    SDL_SetWindowSize(w, screen->w, screen->h + 1);
+}
+
+static void fill_set(SDL_Window *w, bool on) {
+    if (on == fill_on) return;
+    void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    if (on) {
+        SDL_Rect screen;
+        if (!hwnd || !SDL_GetDisplayBounds(SDL_GetDisplayForWindow(w), &screen)) return;
+        if (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(w, false), SDL_SyncWindow(w);
+        fill_was_max = (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0;
+        if (fill_was_max) SDL_RestoreWindow(w), SDL_SyncWindow(w);
+        SDL_GetWindowPosition(w, &fill_back.x, &fill_back.y);
+        SDL_GetWindowSize(w, &fill_back.w, &fill_back.h);
+        SDL_SetWindowBordered(w, false);
+        fill_place(w, &screen);
+        fill_top = false;
+    } else {
+        fill_on = false;
+        atomic_store(&fill_screen_h, 0);
+        if (fill_top) plat_window_topmost(hwnd, false);
+        fill_top = false;
+        SDL_SetWindowBordered(w, true);
+        SDL_SetWindowSize(w, fill_back.w, fill_back.h);
+        SDL_SetWindowPosition(w, fill_back.x, fill_back.y);
+        if (fill_was_max) SDL_SyncWindow(w), SDL_MaximizeWindow(w);
+    }
+}
+#endif
+
+void window_fullscreen(SDL_Window *w, bool on) {
+#ifdef _WIN32
+    fill_set(w, on && g_settings.fullscreen_window);
+    if (fill_on) return;
+#endif
+    SDL_SetWindowFullscreen(w, on);
+}
+
+// (each round of the event loops) over the taskbar while it's played, behind other windows once one of them is used;
+// the window moved, or the screen's resolution changed: put back over the screen
+void window_fullscreen_update(SDL_Window *w) {
+#ifdef _WIN32
+    SDL_WindowFlags f = SDL_GetWindowFlags(w);
+    if (!fill_on || (f & SDL_WINDOW_MINIMIZED)) return;
+    void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    bool top = (f & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (top != fill_top && plat_window_topmost(hwnd, top)) fill_top = top;
+    static uint64_t checked;
+    uint64_t now = SDL_GetTicks();
+    if (now - checked < 250) return;
+    checked = now;
+    SDL_Rect screen, r;
+    SDL_GetWindowPosition(w, &r.x, &r.y);
+    SDL_GetWindowSize(w, &r.w, &r.h);
+    if (SDL_GetDisplayBounds(SDL_GetDisplayForWindow(w), &screen) &&
+        (r.x != screen.x || r.y != screen.y || r.w != screen.w || r.h != screen.h + 1 || !SDL_RectsEqual(&screen, &fill_now)))
+        fill_place(w, &screen);
+#else
+    (void)w;
+#endif
+}
+
+bool window_is_fullscreen(SDL_Window *w) {
+#ifdef _WIN32
+    if (fill_on) return true;
+#endif
+    return (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
 void ui_window_init(void) {
     if (window) return;
     atexit(quick_exit_handler);
@@ -1465,7 +1556,7 @@ void ui_window_init(void) {
     const char *desk = getenv("XDG_CURRENT_DESKTOP");
     bool gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") || (desk && strstr(desk, "gamescope"));
     if ((g_settings.fullscreen || gamescope) && !getenv("LARECOMP_WINDOW") && !getenv("LARECOMP_HIDDEN")) {
-        SDL_SetWindowFullscreen(window, true);
+        window_fullscreen(window, true);
         if (gamescope && !g_settings.fullscreen) LOG("[display] under gamescope (Steam's Game Mode): fullscreen\n");
     }
     create_instance();

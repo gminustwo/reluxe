@@ -158,6 +158,11 @@
     {"Fullscreen", "Tela cheia"},
     {"Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.",
      "Preenche a tela. Também: F11, Alt+Enter ou Cmd+Ctrl+F."},
+    {"Fullscreen as a window", "Tela cheia em janela"},
+    {"Fullscreen as a borderless window. For computers whose graphics and processor share a chip and that run slower in "
+     "fullscreen than in a window.",
+     "Tela cheia como uma janela sem bordas. Para computadores em que o vídeo e o processador dividem o mesmo chip e que "
+     "ficam mais lentos em tela cheia do que em janela."},
     {"Show FPS", "Mostrar FPS"},
     {"Shows the frame rate in the top right corner, and below it what each frame takes, in milliseconds: GAME the "
      "game's world update, RENDER the game's drawing and Reluxe's translation of it (the CPU), GPU the graphics "

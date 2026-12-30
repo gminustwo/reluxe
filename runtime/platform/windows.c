@@ -193,6 +193,20 @@ bool plat_process_ahead(bool on) {
     return SetPriorityClass(GetCurrentProcess(), on ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS) && on;
 }
 
+bool plat_window_topmost(void *hwnd, bool on) {
+    const UINT keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    if (on) return SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, keep) != 0;
+    // (no longer topmost, it is in front of every ordinary window, the one just switched to included)
+    if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, keep);
+    HWND used = GetForegroundWindow();
+    if (!used || used == (HWND)hwnd) return false;
+    if (GetWindowLongPtrW(used, GWL_EXSTYLE) & WS_EX_TOPMOST) return true;
+    for (HWND h = GetWindow(hwnd, GW_HWNDPREV); h; h = GetWindow(h, GW_HWNDPREV))
+        if (h == used) return true;
+    SetWindowPos(hwnd, used, 0, 0, 0, 0, keep);
+    return false;  // (looked at once more: the order can change again while the switch is under way)
+}
+
 // ---- performance cores (hybrid CPUs: P-cores + E-cores), as LAS Recomp's f7731d3
 // Windows may run the game's update, graphics and vsync threads on efficiency cores, where they run far slower
 // (another Switch recomp measured 40%). Each of those threads opts out of power throttling (EcoQoS) and, on a hybrid
