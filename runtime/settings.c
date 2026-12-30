@@ -244,7 +244,7 @@ void settings_load(void) {
         else if (!strcmp(key, "rumble_strength")) g_settings.rumble_strength = (float)atof(val);
         else if (!strcmp(key, "hd_rumble")) g_settings.hd_rumble = atoi(val) != 0;
         else if (!strcmp(key, "coop_controllers")) g_settings.coop_controllers = atoi(val) != 0;
-        else if (!strcmp(key, "keyboard_player")) g_settings.keyboard_player = atoi(val) == 2 ? 1 : 0;
+        else if (!strcmp(key, "keyboard_player")) g_settings.keyboard_player = atoi(val) == 2 ? 1 : atoi(val) == 0 ? KEYBOARD_OFF : 0;
         else if (!strcmp(key, "online_name")) snprintf(g_settings.online_name, sizeof g_settings.online_name, "%s", val);
         else if (!strcmp(key, "online_connection")) g_settings.online_mode = !strcmp(val, "direct") ? 1 : 0;
         else if (!strcmp(key, "online_delay")) g_settings.online_delay = atoi(val) < 0 ? 0 : atoi(val) > 10 ? 10 : atoi(val);
@@ -264,8 +264,8 @@ void settings_load(void) {
         } else if (!strcmp(key, "fast_forward_toggle")) g_settings.ff_toggle = atoi(val) != 0;
         else if (!strcmp(key, "show_fps")) g_settings.show_fps = atoi(val) != 0;
         else if (!strcmp(key, "game_fps")) {
-            int f = atoi(val);
-            g_settings.frame_rate = f == 90 || f == 120 || f == 144 || f == 165 || f == 240 ? f : 60;
+            int f = !strcmp(val, "display") ? FPS_DISPLAY : !strcmp(val, "uncapped") ? FPS_UNCAPPED : atoi(val);
+            g_settings.frame_rate = f == FPS_DISPLAY || f == FPS_UNCAPPED || f == 90 || f == 120 || f == 144 || f == 165 || f == 240 ? f : 60;
         }
         else if (!strcmp(key, "frame_rate")) {
             // (before 2026-11-29 the presenting rate, the game running at half of it: 30 and 60 kept the game's speed
@@ -476,7 +476,8 @@ static void write_settings(void *o) {
     put(o, "speakers = %s\n", speakers[(unsigned)g_settings.speakers < SPEAKERS_COUNT ? g_settings.speakers : 0]);
     put(o, "rumble = %d\nrumble_strength = %.2f\nhd_rumble = %d\n", g_settings.rumble, g_settings.rumble_strength,
             g_settings.hd_rumble);
-    put(o, "coop_controllers = %d\nkeyboard_player = %d\n", g_settings.coop_controllers, g_settings.keyboard_player + 1);
+    put(o, "coop_controllers = %d\nkeyboard_player = %d\n", g_settings.coop_controllers,
+        g_settings.keyboard_player == KEYBOARD_OFF ? 0 : g_settings.keyboard_player + 1);
     if (g_settings.online_name[0]) put(o, "online_name = %s\n", g_settings.online_name);
     put(o, "online_connection = %s\nonline_delay = %d\nonline_public = %d\n", g_settings.online_mode ? "direct" : "relay",
         g_settings.online_delay, g_settings.online_public);
@@ -488,7 +489,8 @@ static void write_settings(void *o) {
     put(o, "skip_movies = %d\nfast_forward_speed = %d\nfast_forward_toggle = %d\n", g_settings.skip_movies,
         g_settings.ff_speed, g_settings.ff_toggle);
     put(o, "show_fps = %d\n", g_settings.show_fps);
-    put(o, "game_fps = %d\n", g_settings.frame_rate);
+    if (g_settings.frame_rate < 0) put(o, "game_fps = %s\n", g_settings.frame_rate == FPS_DISPLAY ? "display" : "uncapped");
+    else put(o, "game_fps = %d\n", g_settings.frame_rate);
     {
         static const char *const vm[] = {"mailbox", "fifo", "fifo_relaxed", "immediate"};
         put(o, "vsync = %d\nvsync_mode = %s\n", g_settings.vsync, vm[g_settings.vsync_mode & 3]);

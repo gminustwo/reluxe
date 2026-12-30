@@ -34,6 +34,7 @@ enum {
 _Static_assert(BTN_DOWN == BIND_DOWN && BTN_ZL == BIND_ZL, "bindings follow the button bits");
 
 static _Atomic uint64_t key_buttons, pad_buttons;
+static bool keyboard_off(void);
 static _Atomic int32_t key_lx, key_ly, key_rx, key_ry, pad_lx, pad_ly, pad_rx, pad_ry;
 static _Atomic bool key_rs_beam;  // the keyboard's right stick is a beam key's push (the GameCube layout: key_ease)
 static uint8_t keys_down[BIND_KEY_HOST_COUNT];  // keys, then mouse buttons and the wheel (BIND_MOUSE_*)
@@ -658,7 +659,8 @@ void input_handle_event(const SDL_Event *e) {
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
         if (e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F9 && !e->key.repeat) g_debug_frame_request = 1;
         if (e->type == SDL_EVENT_KEY_DOWN && e->key.scancode == SDL_SCANCODE_F8 && !e->key.repeat) g_pos_save_request = 1;
-        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && !(e->key.scancode >= SDL_SCANCODE_F1 && e->key.scancode <= SDL_SCANCODE_F12))
+        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && !keyboard_off() &&
+            !(e->key.scancode >= SDL_SCANCODE_F1 && e->key.scancode <= SDL_SCANCODE_F12))
             glyphs_note_device(GLYPH_DEV_KEYS);  // (the button icons, on Auto: the runtime's own F keys don't count)
         if (e->key.scancode < SDL_SCANCODE_COUNT) {
             keys_down[e->key.scancode] = e->type == SDL_EVENT_KEY_DOWN;
@@ -669,7 +671,7 @@ void input_handle_event(const SDL_Event *e) {
             if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat)
                 back_pending = back_on_release(e->key.scancode) && key_menu[e->key.scancode];
             else if (e->type == SDL_EVENT_KEY_UP && back_on_release(e->key.scancode)) {
-                if (back_pending && !game_in_play()) menu_b_from = sampling + 1, menu_b_to = sampling + 5;
+                if (back_pending && !game_in_play() && !keyboard_off()) menu_b_from = sampling + 1, menu_b_to = sampling + 5;
                 back_pending = false;
             }
         }
@@ -685,7 +687,8 @@ void input_handle_event(const SDL_Event *e) {
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) glyphs_note_device(GLYPH_DEV_KEYS), back_pending = false;
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && !keyboard_off()) glyphs_note_device(GLYPH_DEV_KEYS);
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) back_pending = false;
         if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT && !mouse_captured &&
             !game_in_play()) {
             menu_pointer_at(e->button.windowID, e->button.x, e->button.y);
@@ -1038,7 +1041,11 @@ void input_keyboard_state(uint64_t *buttons, int32_t st[4]) {  // (pads.c: the k
     *buttons = key_buttons;
     st[0] = key_lx, st[1] = key_ly, st[2] = key_rx, st[3] = key_ry;
 }
-uint64_t input_player1_buttons(void) { return key_buttons | pad_buttons | script_buttons; }
+// The keyboard doesn't play (Controls tab, Keyboard plays as: Off): nothing on it reaches the game, whose button icons
+// stay the controller's. The port's own keys (F1, fast-forward, ...) go on as ever, and so does the mouse in the menus.
+// With no controller connected it plays all the same: there'd be nothing left to play with.
+static bool keyboard_off(void) { return g_settings.keyboard_player == KEYBOARD_OFF && input_pad_type() >= 0; }
+uint64_t input_player1_buttons(void) { return (keyboard_off() ? 0 : key_buttons) | pad_buttons | script_buttons; }
 
 // Fast-forward's binding held (runtime/hle/game.c game_ff_frame): its controller button (g_bind_ff_pad) or its key
 // (BIND_FAST_FORWARD), not while the overlay menu or the name entry has the controls
@@ -1141,7 +1148,7 @@ static void fill_state(Cpu *c) {
     if (wm_b) glyphs_note_device(GLYPH_DEV_WII), pad_used();
     glyphs_frame();  // (the button icons: what they should show now)
     bool online = id == 0 && online_playing();
-    bool kb = !menu && (g_settings.keyboard_player == 0 || online);  // (else the keyboard is player 2: pads.c)
+    bool kb = !menu && !keyboard_off() && (g_settings.keyboard_player != 1 || online);  // (1: it's player 2, pads.c)
     uint64_t b = menu ? script_buttons : (kb ? key_buttons : 0) | pad_buttons | wm_b | script_buttons;
     if (!menu && sampling >= menu_a_from && sampling < menu_a_to) b |= 1ull << BTN_A;  // (a click on a menu item)
     if (!menu && sampling >= menu_b_from && sampling < menu_b_to) b |= 1ull << BTN_B;  // (Left Alt let go: back)

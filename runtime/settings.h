@@ -31,6 +31,8 @@ enum { UPSCALE_BILINEAR = 0, UPSCALE_FSR1 = 2 /* AMD FSR 1 */, UPSCALE_FSR3 = 3,
        UPSCALE_SPLINE16 = 10, UPSCALE_GAUSSIAN = 11, UPSCALE_LANCZOS = 12, UPSCALE_AREA = 13 };
 enum { AA_OFF = 0, AA_SMAA = 1, AA_FXAA = 2 };
 // Advanced tab "V-Sync" (Eden's VSync Mode): the swapchain's present mode (runtime/nvn/vulkan/device.c present_mode)
+enum { FPS_DISPLAY = -1, FPS_UNCAPPED = -2 };  // frame_rate: the display's own rate; as many as the computer has time for
+enum { KEYBOARD_OFF = 2 };  // keyboard_player
 enum { VSYNC_MAILBOX = 0, VSYNC_FIFO = 1, VSYNC_FIFO_RELAXED = 2, VSYNC_IMMEDIATE = 3 };
 enum { RENDERER_AUTO = 0, RENDERER_VULKAN = 1, RENDERER_OPENGL = 2 };
 enum { COMPACT_TEX_AUTO = 0, COMPACT_TEX_ON = 1, COMPACT_TEX_OFF = 2 };
@@ -103,7 +105,8 @@ typedef struct {
     bool hd_rumble;      // HD rumble: the game's own vibration on a Switch Pro Controller / Joy-Con, a wired DualSense's
                          // haptics (rumble.c); off: the plain two motors on every controller
     bool coop_controllers;  // local co-op: each controller after the first is the next player's (runtime/hle/pads.c)
-    int keyboard_player;    // the keyboard plays as: 0 player 1 (with the first controller), 1 player 2
+    int keyboard_player;    // the keyboard plays as: 0 player 1 (with the first controller), 1 player 2, 2 no one
+                            // (KEYBOARD_OFF; saved as 1, 2 and 0)
     char online_name[24];   // online co-op (runtime/hle/online.c): this player's name ("": Player)
     int online_mode;        // the connection: 0 private relay, 1 direct first
     int online_delay;       // steps this player's buttons wait: 0 as the connection needs, else fixed
@@ -123,7 +126,7 @@ typedef struct {
     bool ff_toggle;      // Gameplay: a press of the fast-forward binding turns it on and the next off (else: held)
     bool show_fps;
     int frame_rate;      // the game's frames per second: 30, its own, or 60 (built-in 60 FPS: tools/patches.py VARIANTS,
-                         // runtime/hle/game.c rt_mod). Saved as game_fps; LARECOMP_FPS overrides it
+                         // runtime/hle/game.c rt_mod). Saved as game_fps; LARECOMP_FPS overrides it. Or FPS_*
     bool vsync;          // no tearing: vsync_mode isn't VSYNC_IMMEDIATE (kept in step with it)
     int vsync_mode;      // VSYNC_*: the present mode (runtime/nvn/vulkan/device.c present_mode)
     bool gpu_max_clocks; // Advanced: the GPU kept at its top clocks (runtime/nvn/vulkan/turbo.c; Eden's Force maximum clocks)

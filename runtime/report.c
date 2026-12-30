@@ -508,7 +508,9 @@ void report_setup_text(char *buf, size_t n) {
                        w && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) ? ", fullscreen" : ", windowed");
     static const char *const ups[] = {"bilinear", "?", "FSR 1", "FSR 3", "FSR 4"};
     int u = g_settings.upscaler >= 0 && g_settings.upscaler <= 4 ? g_settings.upscaler : 1;
-    str_printf(&b, "; %d FPS, V-Sync %s, HDR %s, upscaler %s", g_settings.frame_rate, g_settings.vsync ? "on" : "off",
+    if (g_settings.frame_rate < 0) str_cat(&b, g_settings.frame_rate == FPS_DISPLAY ? "; the display's FPS" : "; uncapped FPS");
+    else str_printf(&b, "; %d FPS", g_settings.frame_rate);
+    str_printf(&b, ", V-Sync %s, HDR %s, upscaler %s", g_settings.vsync ? "on" : "off",
                g_settings.hdr ? "on" : "off", ups[u]);
     int mods = mods_count(), tex = texmods_count();
     if (mods || tex) str_printf(&b, "; %d mods, %d replacement textures", mods, tex);

@@ -171,11 +171,17 @@
     {"60: only the frames the game draws itself.\n\n90 to 240: the pictures in between as well - the camera, "
      "Mario and everything else move that much more smoothly, on a display that fast. The game itself goes on "
      "exactly as it was made: nothing in it runs faster or plays differently. What you see is up to a sixtieth of "
-     "a second later than at 60. Applies at once.",
+     "a second later than at 60.\n\nMatch display: your display's refresh rate. Uncapped: as many as your computer "
+     "can draw, up to 600 with V-Sync off (Advanced tab); with V-Sync on, your display's refresh rate. Both draw "
+     "fewer when there's no time for more, so the game keeps its speed. Applies at once.",
      "60: só os quadros que o próprio jogo desenha.\n\n90 a 240: também as imagens entre eles. A câmera, o Mario "
      "e todo o resto se movem com muito mais suavidade em uma tela com essa taxa. O jogo em si continua "
      "exatamente como foi feito: nada fica mais rápido nem se joga diferente. O que você vê chega até um sessenta "
-     "avos de segundo depois do que a 60. Vale na hora."},
+     "avos de segundo depois do que a 60.\n\nIgual à tela: a taxa de atualização da sua tela. Sem limite: quantas o "
+     "seu computador conseguir desenhar, até 600 com o V-Sync desligado (aba Avançado); com o V-Sync ligado, a taxa "
+     "de atualização da sua tela. As duas desenham menos quando não há tempo para mais, para o jogo manter a "
+     "velocidade. Vale na hora."},
+    {"Uncapped", "Sem limite"},
     {"HDR", "HDR"},
     {"High dynamic range: the bright parts of the world - the sun on the clouds, fire, lava, explosions, sparks, "
      "a glint of sun - go past the brightness of white menus, up to your display's peak, while the rest of the "
@@ -620,9 +626,13 @@
     {"Player 2", "Jogador 2"},
     {"Keyboard plays as", "O teclado joga como"},
     {"Player 1: the keyboard and the first controller both play as player 1. Player 2: the keyboard is a player "
-     "of its own, so two can play with one controller; more controllers are then players 3 and 4.",
+     "of its own, so two can play with one controller. It takes player 2's place even if nobody uses it: more "
+     "controllers are then players 3 and 4. Off: only controllers play. F1 and the other shortcuts still work, and "
+     "with no controller connected the keyboard plays as player 1.",
      "Jogador 1: o teclado e o primeiro controle jogam juntos como jogador 1. Jogador 2: o teclado é um jogador à "
-     "parte, então dois podem jogar com um controle; os outros controles viram os jogadores 3 e 4."},
+     "parte, então dois podem jogar com um controle. Ele ocupa o lugar do jogador 2 mesmo que ninguém o use: os "
+     "outros controles viram os jogadores 3 e 4. Não: só os controles jogam. F1 e os outros atalhos continuam "
+     "funcionando, e sem nenhum controle conectado o teclado joga como jogador 1."},
     {"Online input delay", "Atraso dos controles online"},
     {"%d frames", "%d quadros"},
     {"Online co-op: how long your own buttons wait, so that they reach the other players in time (a frame is a "
