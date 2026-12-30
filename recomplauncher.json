@@ -131,6 +131,18 @@
           "set": {
             "game_fps": "240"
           }
+        },
+        {
+          "label": "Match display",
+          "set": {
+            "game_fps": "display"
+          }
+        },
+        {
+          "label": "Uncapped",
+          "set": {
+            "game_fps": "uncapped"
+          }
         }
       ],
       "defaults": {
