@@ -775,6 +775,25 @@ enum { CW_NONE, CW_SAVE };
 static bool story_course(const char *place);
 #define EXIT_KIND_PTR 0xec6d78u
 #define EXIT_LIFE_LOST 3
+// Where the course begins, as the map sets it (main 0x9f65e0): the start record (the object at main 0xe9a684: world,
+// course, area and entrance of the start before at +0x10, the next one's at +0x1c, its kind at +0x20 - 1 the course's
+// start, 2 its midway flag) from the midway record (0xe99dec's, +0x10: none if negative, its world, course, area and
+// entrance at +0x14), if that's this course's. Without it the last entrance gone through was used again - the boss's
+// door - and the Star Coins held at the flag were lost (issue #41); with no door since, the course's start.
+#define START_PTR 0xe9a684u
+#define MIDWAY_PTR 0xe99decu
+static bool retry_start(uint32_t course_obj) {
+    uint32_t so = *(const uint32_t *)(uintptr_t)(GUEST_WINDOW + START_PTR), mo = *(const uint32_t *)(uintptr_t)(GUEST_WINDOW + MIDWAY_PTR);
+    if (so < 0x200000u || so >= 0xF0000000u || mo < 0x200000u || mo >= 0xF0000000u) return false;
+    uint8_t *st = (uint8_t *)(uintptr_t)(GUEST_WINDOW + so);
+    const uint8_t *mw = (const uint8_t *)(uintptr_t)(GUEST_WINDOW + mo);
+    bool from_start = *(const uint8_t *)(uintptr_t)(GUEST_WINDOW + course_obj + 0x1a9e8);  // (the game's own exception)
+    bool flag = !from_start && *(const int32_t *)(mw + 0x10) >= 0 && mw[0x14] == st[0x10] && mw[0x15] == st[0x11];
+    st[0x1c] = st[0x10], st[0x1d] = st[0x11];
+    st[0x1e] = flag ? mw[0x16] : 0, st[0x1f] = flag ? mw[0x17] : 0xff;
+    *(uint32_t *)(st + 0x20) = flag ? 2 : 1;
+    return flag;
+}
 void rt_scene_switch32(Cpu *c) {
     if (!g_guest.a32) return;
     uint32_t *q = (uint32_t *)(uintptr_t)(GUEST_WINDOW + c->r[2]);
@@ -802,7 +821,7 @@ void rt_scene_switch32(Cpu *c) {
         return;
     }
     q[1] = SCENE_COURSE;  // (only the scene: this request is two words - what follows it is the handler's own)
-    LOG("[state] a life lost: straight back into the course\n");
+    LOG("[state] a life lost: straight back into the course, from its %s\n", retry_start(ek) ? "midway flag" : "start");
 }
 static struct {
     bool in, died, story;
