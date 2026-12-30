@@ -26,6 +26,7 @@ int g_start_screen;  // runtime/ui/launcher.mm: the start screen is up - before 
 static const char *const k_worlds[10] = {"", "Acorn Plains", "Layer-Cake Desert", "Sparkling Waters", "Frosted Glacier",
                                          "Soda Jungle", "Rock-Candy Mines", "Meringue Clouds", "Peach's Castle", "Superstar Road"};
 static char g_place_buf[2][96];
+static void window_log(void);
 static _Atomic(const char *) g_place;
 const char *game_level_name(void) { const char *p = g_place; return p ? p : "-"; }
 const char *game_map_now(void) { return game_level_name(); }
@@ -170,6 +171,7 @@ void game_pace_present(int interval) {
         cheats_frame();
         if (g_guest.a32) map_view_return();
     }
+    window_log();
     {   // (test) LARECOMP_MEMSCAN: runtime/hle/memscan.c
         extern void memscan_frame(uint64_t);
         extern uint64_t renderer_present_count(void);
@@ -194,11 +196,47 @@ void game_pace_present(int interval) {
 int rt_skip_cinematics(void) { return 0; }
 int rt_fov(void) { return g_settings.fov; }
 // (in a level: the place a course's, and its timer there - a course's own object, gone as it ends)
-bool game_in_play(void) {
+bool game_in_course(void) {
     extern uint32_t cheats_course_timer(void);
     const char *p = g_place;
     return p && strstr(p, "course") && cheats_course_timer();
 }
+// The game's own windows over a course - the pause menu, Toad's talk in a Toad House (a course too): menus, so there A
+// confirms and B goes back by the controller's labels, and the icons say so (issues #38, #43). Known by a pane of each
+// (Pack/Layout.pack): as the game places that pane - only while the window moves - it gets a mark, its z scale 1 + its
+// number here / 64, which everything in it inherits and each draw's constants show (exec.c ui2d_window_look).
+static const char *const k_window_panes[] = {
+    "N_PauseGame_00", "N_PauseGameDL_00", "N_PauseWithMii_00", "N_PauseChallenge_00", "N_PauseMovie_00",  // PauseGame
+    "N_KinopioWin_00", "N_W9Win_00",      // TalkWindow
+    "N_WinText_00",                       // CmnWindow (a question: leave the course?)
+    "N_CompleteBase_00",                  // InfoWindow
+};
+#define WINDOWS ((int)(sizeof k_window_panes / sizeof *k_window_panes))
+#define WINDOW_GONE_NS 120000000ull  // (not drawn for this long: gone)
+static _Atomic uint64_t g_window_ns[WINDOWS];  // when each was drawn last
+void game_window_drawn(int i) { if (i >= 0 && i < WINDOWS) g_window_ns[i] = plat_now_ns(); }
+static bool window_shown(int i) {
+    uint64_t t = g_window_ns[i];
+    return t && plat_now_ns() - t < WINDOW_GONE_NS;
+}
+static bool any_window_shown(void) {
+    for (int i = 0; i < WINDOWS; i++) if (window_shown(i)) return true;
+    return false;
+}
+static float window_mark(const char *name) {  // (0: not one)
+    for (int i = 0; i < WINDOWS; i++) if (!strncmp(name, k_window_panes[i], 24)) return 1 + (i + 1) / 64.0f;
+    return 0;
+}
+static void window_log(void) {  // (each frame shown: which windows came and went)
+    static uint32_t was;
+    for (int i = 0; i < WINDOWS; i++) {
+        bool on = window_shown(i);
+        if (on == (bool)(was >> i & 1)) continue;
+        was ^= 1u << i;
+        if (game_in_course()) LOG("[state] the game's window %s %s\n", k_window_panes[i], on ? "opened" : "closed");
+    }
+}
+bool game_in_play(void) { return game_in_course() && !any_window_shown(); }
 bool game_played_recently(uint64_t frames) { (void)frames; return false; }
 uint64_t game_screens_seen_ns(void) { return 0; }
 void game_gui_screen(int *now, int *before) { *now = *before = 0; }
@@ -526,6 +564,10 @@ void rt_ui2d_pane_calc32(Cpu *c) {
     const char *name = (const char *)(uintptr_t)(GUEST_WINDOW + p + 0x88);
     if (!strncmp(name, "W_Wipe", 6)) { wipe_place(p); return; }
     if ((name[0] != 'N' && name[0] != 'P') || (name[1] != '_' && (name[1] != 'a' || name[2] != '_'))) return;
+    if (name[0] == 'N' && (name[2] == 'P' || name[2] == 'K' || name[2] == 'W' || name[2] == 'C')) {
+        float mark = window_mark(name);
+        if (mark > 0) { gwf_set(p + 0x78, mark); return; }
+    }
     uint32_t parent = *gw32(p + 0xc), grand = ui2d_ptr(parent) ? *gw32(parent + 0xc) : 1;
     if (!ui2d_ptr(parent)) return;
     const char *const *list = k_edge_panes;

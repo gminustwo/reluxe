@@ -6127,6 +6127,16 @@ static bool ui2d_pane_origin_row(float *s) {
     *s = v < -1 ? -1 : v > 1 ? 1 : v;
     return true;
 }
+// One of the game's own windows drawn (runtime/hle/game.c k_window_panes): its number, from its panes' z scale
+static void ui2d_window_look(void) {
+    extern void game_window_drawn(int i);  // runtime/hle/game.c
+    Range u = st.ubuf[0][0];
+    if (u.size != 560 || !u.addr) return;
+    float n = (fabsf(((const float *)(uintptr_t)u.addr)[16 + 10]) - 1) * 64;
+    int i = n > 0.9f && n < 20 ? (int)lroundf(n) : 0;
+    if (i && fabsf(n - i) < 0.05f) game_window_drawn(i - 1);
+}
+
 // Reluxe's HUD groups at the screen's sides (runtime/hle/game.c rt_ui2d_pane_calc32: the lives, coins, score and time,
 // the map's) carry a mark in their panes' global matrices - a z scale of 4 (nothing a layout's draws show: their
 // vertices are at z 0; a pane's own is 1 at most) - read here from a draw's vertex constants: a picture pane's matrix
@@ -7040,8 +7050,9 @@ static void draw_(CmdRec *r, bool indexed) {
     HudSplit hud_split = {0};
     float hud_dx = 0, hud_far = 0, hud_k = 1;  // (hud_far: the shift to a side)
     int hud = 0;
+    ui2d_window_look();
     if (boxed && pass_sx > pass_sy * 1.01f) {
-        extern bool game_in_play(void);  // runtime/hle/game.c
+        extern bool game_in_course(void);  // runtime/hle/game.c
         static int env = -2;  // (test) LARECOMP_HUD=edges|21:9|middle: instead of the setting
         if (env == -2) {
             const char *e = getenv("LARECOMP_HUD");
@@ -7060,7 +7071,7 @@ static void draw_(CmdRec *r, bool indexed) {
         else if (on_glass()) {}  // (in the box, every draw of it alike)
         else if (place != HUD_MIDDLE && hud_far >= 1 && (edge_side = ui2d_pane_edge_side()) != 0)
             hud = edge_side, hud_dx = edge_side * hud_far;  // (Reluxe: a HUD group's pane, out to its side)
-        else if (place != HUD_MIDDLE && hud_far >= 1 && game_in_play()) {
+        else if (place != HUD_MIDDLE && hud_far >= 1 && game_in_course()) {
             if (helmet_frame(r)) hud_k = tw / bw;
             else if (!edge_overlay(g_cur_fs_hash)) {
                 hud = hud_side(pr, r, indexed, &hud_split);
