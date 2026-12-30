@@ -572,15 +572,18 @@ static void tab_display(void) {
                "CPU), GPU the graphics card's work. The largest is what holds the frame rate back - a frame at 60 "
                "fps has 16.7 ms.");
     {   // (runtime/nvn/vulkan/frames.c)
-        static const char *const rates[] = {"60 (original)", "90", "120", "144", "165", "240"};
-        static const int fps[] = {60, 90, 120, 144, 165, 240};
+        static const char *const rates[] = {"60 (original)", "90", "120", "144", "165", "240", "Match display", "Uncapped"};
+        static const int fps[] = {60, 90, 120, 144, 165, 240, FPS_DISPLAY, FPS_UNCAPPED};
         int i = 0;
-        for (int k = 0; k < 6; k++) if (g_settings.frame_rate == fps[k]) i = k;
-        if (opt_choice("Frame rate", &i, rates, 6, 0,
+        for (int k = 0; k < 8; k++) if (g_settings.frame_rate == fps[k]) i = k;
+        if (opt_choice("Frame rate", &i, rates, 8, 0,
                        "60: only the frames the game draws itself.\n\n90 to 240: the pictures in between as well - the "
                        "camera, Mario and everything else move that much more smoothly, on a display that fast. The game "
                        "itself goes on exactly as it was made: nothing in it runs faster or plays differently. What you "
-                       "see is up to a sixtieth of a second later than at 60. Applies at once.", false))
+                       "see is up to a sixtieth of a second later than at 60.\n\nMatch display: your display's refresh "
+                       "rate. Uncapped: as many as your computer can draw, up to 600 with V-Sync off (Advanced tab); "
+                       "with V-Sync on, your display's refresh rate. Both draw fewer when there's no time for more, so "
+                       "the game keeps its speed. Applies at once.", false))
             g_settings.frame_rate = fps[i];
     }
     // (runtime/nvn/vulkan/device.c present_mode; the swapchain is remade on a change)
@@ -2226,11 +2229,13 @@ static void tab_controls_rows(void) {
                    "is the next player's, up to four. They use the buttons set below. Off: only player 1's controller "
                    "is used.")) settings_save();
     {
-        static const char *const who[2] = {"Player 1", "Player 2"};
-        if (opt_choice("Keyboard plays as", &g_settings.keyboard_player, who, 2, 0,
+        static const char *const who[3] = {"Player 1", "Player 2", "Off"};  // (KEYBOARD_OFF)
+        if (opt_choice("Keyboard plays as", &g_settings.keyboard_player, who, 3, 0,
                        "Player 1: the keyboard and the first controller both play as player 1. Player 2: the keyboard is "
-                       "a player of its own, so two can play with one controller; more controllers are then players 3 "
-                       "and 4."))
+                       "a player of its own, so two can play with one controller. It takes player 2's place even if "
+                       "nobody uses it: more controllers are then players 3 and 4. Off: only controllers play. F1 and "
+                       "the other shortcuts still work, and with no controller connected the keyboard plays as player "
+                       "1."))
             settings_save();
         if (opt_int("Online input delay", &g_settings.online_delay, 0, 10, 1, 0, "%d frames",
                     "Online co-op: how long your own buttons wait, so that they reach the other players in time (a frame is a "

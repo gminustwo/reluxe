@@ -3,7 +3,8 @@
 // Player 1 is runtime/hle/input.c's: the keyboard, the mouse and the first controller. Every other controller is opened
 // here and waits; a button pressed on it makes it the next free player's, as a Switch controller connects. (So one lying
 // by doesn't join by itself; and if player 1's hasn't been touched yet, the first one pressed is player 1's.) With
-// "Keyboard plays as: Player 2" the keyboard is player 2 and the controllers after player 1's are 3 and 4.
+// "Keyboard plays as: Player 2" the keyboard is player 2 and the controllers after player 1's are 3 and 4; with "Off"
+// it plays no one (input.c keyboard_off).
 //
 // The buttons go through player 1's bindings. The game asks for a number of controllers with the console's sign-in
 // screen (nn::hid::ShowControllerSupport, main 0x65a2e0 and 0x65a498), which holds it until it's answered: done at once
@@ -208,6 +209,12 @@ void pads_pump(SDL_Gamepad *p1, bool no_rumble) {
             SDL_free(ids);
         }
     }
+    static int plays;  // (for the log)
+    if (plays != g_settings.keyboard_player) {
+        plays = g_settings.keyboard_player;
+        if (plays == KEYBOARD_OFF) LOG("[input] the keyboard plays as no one (while a controller is connected)\n");
+        else LOG("[input] the keyboard plays as player %d\n", plays + 1);
+    }
     static bool kb;
     if (keyboard_is(1) != kb) {  // the keyboard became player 2, or gave the place back
         kb = !kb;
@@ -215,7 +222,6 @@ void pads_pump(SDL_Gamepad *p1, bool no_rumble) {
         player_clear(1);
         g_p[1].on = kb;
         if (kb) snprintf(g_names[1], sizeof g_names[1], "Keyboard");
-        LOG("[input] the keyboard plays as player %d\n", kb ? 2 : 1);
     }
     for (int p = 1; p < PADS_PLAYERS; p++)
         if (g_p[p].pad) player_read(&g_p[p]), player_rumble(&g_p[p], no_rumble);

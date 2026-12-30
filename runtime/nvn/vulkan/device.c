@@ -1587,6 +1587,8 @@ int ui_run(void) {
         menu_apply_window_requests(window);
         extern void input_mouse_frame(SDL_Window *w);
         input_mouse_frame(window);  // (runtime/hle/input.c: mouse aim captures the mouse while playing)
+        extern void fg_display_rate(SDL_Window *w);
+        fg_display_rate(window);  // (frames.c: Frame rate at Match display)
         uint64_t t4 = SDL_GetTicksNS();
         if ((t2 - t1 > 100000000ull || t3 - t2 > 100000000ull || t4 - t3 > 100000000ull) && nslow++ < 40)
             LOG("[slow] event loop: %d events %llu ms, rumble %llu ms, window and mouse %llu ms\n", nev,

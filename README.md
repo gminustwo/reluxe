@@ -30,7 +30,8 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
 
 - New Super Mario Bros. U Deluxe and New Super Luigi U, Challenges, Boost Rush and Coin Battle: the whole game, as it
   is on the Switch
-- 60, 90, 120, 144, 165 or 240 frames per second (F1 menu, Video tab: Frame rate). The game itself still runs at its
+- 60, 90, 120, 144, 165 or 240 frames per second, your display's refresh rate (Match display), or as many as your
+  computer can draw, up to 600 (Uncapped, with V-Sync off): F1 menu, Video tab, Frame rate. The game itself still runs at its
   own 60 steps a second, so its speed, physics and timing stay the Switch's: the frames in between show the camera,
   the characters and the HUD partway to the next step
 - Any resolution up to 8K: the whole picture is drawn at your display's resolution (Match display), or at a share
@@ -50,7 +51,8 @@ reports go on [Issues](https://github.com/gminustwo/reluxe/issues), feature requ
   buttons off by default (A or B pressed again in the air no longer spins; R and ZR still do)
 - Co-op for two to four players on one computer: connect a controller for each player and press any button on it, then
   choose how many are playing after picking a save file (or pause and pick Change Players). With one controller, the
-  keyboard can be player 2 (Controls tab: Keyboard plays as). If a controller disconnects, the game waits for it
+  keyboard can be player 2, or it can be off so that only controllers play (Controls tab: Keyboard plays as). If a
+  controller disconnects, the game waits for it
 - Online co-op for two to four players, each on their own computer, through a private relay: with friends and a room
   code, or in a public room with whoever is there. See [Online co-op](#online-co-op)
 - The game's motion controls: shake the controller for a spin jump (DualSense, DualShock 4, Switch Pro Controller,

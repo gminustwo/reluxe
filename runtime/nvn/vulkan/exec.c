@@ -60,6 +60,7 @@ static int prof = -1;
 static uint64_t prof_exec, prof_draw, prof_sets, prof_vtx, prof_submit, prof_pre, prof_key, prof_dyn, prof_tex, prof_up, prof_gpu;
 static VkQueryPool prof_qp;  // a timestamp at the start and end of each submission (always: the FPS overlay's GPU time)
 static uint64_t gpu_busy_ns;  // those submissions' GPU time, summed
+static uint64_t render_busy_ns;  // vk_pace_frame's thread's work, summed
 static uint64_t cum_exec, cum_wait, cum_draws, cum_submits;  // (profiling) never reset: hitch log
 static uint32_t prof_end_line[4096];  // passes ended, by the exec.c line that ended them (0: submit / present)
 uint64_t prof_views_created;  // textures.c vk_image_view cache misses
@@ -183,6 +184,13 @@ extern __thread uint64_t g_blocked_ns;  // kernel.c: this thread's time blocked 
 static bool pace_slow;
 static uint64_t stat_pace_over;
 
+// (frames.c: how much time there is for more pictures) This thread's idle time so far - waits, for the GPU too -, and
+// the work of the game's graphics thread and of the GPU; false: this GPU doesn't say
+uint64_t vk_idle_ns(void) { return g_blocked_ns + t_gpu_wait_ns; }
+bool vk_busy_ns(uint64_t *render, uint64_t *gpu) {
+    *render = render_busy_ns, *gpu = gpu_busy_ns;
+    return prof_qp != VK_NULL_HANDLE;
+}
 void vk_pace_frame(void) {
     static __thread bool perf_core;  // (the game's graphics thread, our command translation in it: platform.h)
     if (!perf_core) perf_core = true, plat_thread_perf_core(PLAT_PERF_RENDER);
@@ -207,6 +215,7 @@ void vk_pace_frame(void) {
         uint64_t gw = t_gpu_wait_ns - gpu_wait_last;
         gpu_wait_last = t_gpu_wait_ns;
         sum_render += p > wt + gw ? p - wt - gw : 0;
+        render_busy_ns += p > wt + gw ? p - wt - gw : 0;
         n++;
         if (!t0) t0 = now, gpu_last = gpu_busy_ns, game_last = game_update_busy_ns();
         if (now - t0 >= 500000000ull) {
@@ -402,7 +411,11 @@ static Sub *sub(void) {
         if (s->ts) {  // GPU time of that submission
             uint64_t t[2];
             if (vkGetQueryPoolResults(g_vk.dev, prof_qp, (uint32_t)cur_sub * 2, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0]) {
-                uint64_t ns = (uint64_t)((double)(t[1] - t[0]) * g_vk.props.limits.timestampPeriod);
+                // (one sent while the last one still runs has its first timestamp before that one's end: counted once)
+                static uint64_t ended;
+                const uint64_t from = t[0] < ended && ended < t[1] ? ended : t[0];
+                ended = t[1];
+                uint64_t ns = (uint64_t)((double)(t[1] - from) * g_vk.props.limits.timestampPeriod);
                 gpu_busy_ns += ns;
                 if (prof) prof_gpu += ns;
             }
