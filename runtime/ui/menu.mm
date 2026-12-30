@@ -56,7 +56,7 @@ static std::atomic<bool> g_text_busy{false};  // a text field / the on-screen ke
 static std::atomic<bool> g_text_field{false};  // a text field is being typed into (not our on-screen keyboard): SDL text input
 static std::atomic<bool> g_want_fullscreen_apply{false};
 static std::atomic<int> g_session_fullscreen{-1};
-static bool window_fullscreen(void) {
+static bool want_fullscreen(void) {
     int fs = g_session_fullscreen.load();
     return fs < 0 ? g_settings.fullscreen : fs != 0;
 }
@@ -234,7 +234,7 @@ bool menu_handle_event(const SDL_Event *e) {
         if (!e->key.repeat && (e->key.scancode == SDL_SCANCODE_F11 ||
                                (e->key.scancode == SDL_SCANCODE_RETURN && (e->key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI))) ||
                                (e->key.scancode == SDL_SCANCODE_F && (e->key.mod & SDL_KMOD_GUI) && (e->key.mod & SDL_KMOD_CTRL)))) {
-            g_settings.fullscreen = !window_fullscreen();
+            g_settings.fullscreen = !want_fullscreen();
             g_session_fullscreen = -1;
             g_want_fullscreen_apply.store(true);
             settings_save();
@@ -328,6 +328,8 @@ bool menu_handle_event(const SDL_Event *e) {
     }
 }
 
+extern "C" void window_fullscreen(SDL_Window *w, bool on);  // (runtime/nvn/vulkan/device.c)
+extern "C" void window_fullscreen_update(SDL_Window *w);
 void menu_apply_window_requests(void *win) {
     SDL_Window *w = (SDL_Window *)win;
     g_pixel_density = SDL_GetWindowPixelDensity(w);
@@ -349,8 +351,9 @@ void menu_apply_window_requests(void *win) {
             if (mode && !strcmp(mode, "bigpicture")) g_session_fullscreen = 1;
         }
         first = false;
-        SDL_SetWindowFullscreen(w, window_fullscreen());
+        window_fullscreen(w, want_fullscreen());
     }
+    window_fullscreen_update(w);
 }
 
 // ------------------------------------------------------------------ render thread
@@ -560,12 +563,18 @@ static void tab_display(void) {
                    "The aiming crosshair in the middle of the Combat Visor (and the Pointer control scheme's). Off: no "
                    "crosshair; the lock-on, scan and grapple markers still show what you can target.");
     }
-    bool fs = window_fullscreen();
+    bool fs = want_fullscreen();
     if (opt_toggle("Fullscreen", &fs, false, "Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.")) {
         g_settings.fullscreen = fs;
         g_session_fullscreen = -1;
         g_want_fullscreen_apply.store(true);
     }
+#ifdef _WIN32
+    if (opt_toggle("Fullscreen as a window", &g_settings.fullscreen_window, false,
+                   "Fullscreen as a borderless window. For computers whose graphics and processor share a chip and that run "
+                   "slower in fullscreen than in a window."))
+        g_want_fullscreen_apply.store(true);
+#endif
     opt_toggle("Show FPS", &g_settings.show_fps, false,
                "Shows the frame rate in the top right corner, and below it what each frame takes, in milliseconds: "
                "GAME the game's world update, RENDER the game's drawing and Reluxe's translation of it (the "

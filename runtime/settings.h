@@ -87,6 +87,7 @@ typedef struct {
     int pause;           // PAUSE_*: unlocked aspect, wider than 16:9: the pause screens stretched or in the middle
     bool crosshair;      // the visor's aiming crosshair is drawn (off: lock-on and scan markers only; runtime/hle/game.c)
     bool fullscreen;
+    bool fullscreen_window;  // Windows: fullscreen as a borderless window one row taller than the screen (device.c window_fullscreen)
     int res_mode;        // RES_MATCH, RES_FIXED (res_lines), RES_DYNAMIC, RES_Q75/50/25 (share of the display)
     int res_lines;       // RES_FIXED: render height in lines, one of g_res_lines (2160 = 4K)
     int upscaler;        // UPSCALE_*: how the image is scaled to its place in the window - up from a lower internal

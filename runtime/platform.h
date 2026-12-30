@@ -60,6 +60,13 @@ void plat_thread_perf_core(int role);
 static inline void plat_thread_perf_core(int role) { (void)role; }
 #endif
 
+// ---- window
+// Windows (hwnd: an HWND): above the taskbar and every ordinary window, or an ordinary window again, behind the one in
+// use now. False: not behind it yet, ask again (for a moment while the focus moves, no other window is in use).
+#ifdef _WIN32
+bool plat_window_topmost(void *hwnd, bool on);
+#endif
+
 // ---- process
 void plat_init(void);                                // first thing in main()
 bool plat_exe_path(char *buf, size_t size);

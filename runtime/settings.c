@@ -25,6 +25,7 @@ Settings g_settings = {
     .hud = HUD_EDGES,
     .pause = PAUSE_FILL,
     .fullscreen = false,
+    .fullscreen_window = false,
     .volume = 1.0f,
     .reverb = true,
     .rumble = true,
@@ -235,6 +236,7 @@ void settings_load(void) {
         else if (!strcmp(key, "hud")) g_settings.hud = !strcmp(val, "middle") ? HUD_MIDDLE : !strcmp(val, "21:9") ? HUD_21_9 : HUD_EDGES;
         else if (!strcmp(key, "pause")) g_settings.pause = !strcmp(val, "middle") ? PAUSE_MIDDLE : PAUSE_FILL;
         else if (!strcmp(key, "fullscreen")) g_settings.fullscreen = atoi(val) != 0;
+        else if (!strcmp(key, "fullscreen_window")) g_settings.fullscreen_window = atoi(val) != 0;
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "reverb")) g_settings.reverb = atoi(val) != 0;
         else if (!strcmp(key, "speakers"))  // ("auto" or anything unknown: Auto)
@@ -470,6 +472,7 @@ static void write_settings(void *o) {
     put(o, "hud = %s\n", g_settings.hud == HUD_MIDDLE ? "middle" : g_settings.hud == HUD_21_9 ? "21:9" : "edges");
     put(o, "pause = %s\n", g_settings.pause == PAUSE_MIDDLE ? "middle" : "fill");
     put(o, "fullscreen = %d\n", g_settings.fullscreen);
+    put(o, "fullscreen_window = %d\n", g_settings.fullscreen_window);
     put(o, "volume = %.2f\n", g_settings.volume);
     put(o, "reverb = %d\n", g_settings.reverb);
     static const char *const speakers[SPEAKERS_COUNT] = {"auto", "stereo", "5.1", "7.1"};
